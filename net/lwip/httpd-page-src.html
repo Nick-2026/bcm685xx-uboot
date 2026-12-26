@@ -1,0 +1,1224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TEWA-1108V 恢复与双启动</title>
+<style>
+:root{color-scheme:light;
+--bg:#eef2f8;--panel:#fbfcff;--panel-2:#f4f7fb;--panel-strong:#fff;--panel-rgb:251,252,255;
+--text:#0f172a;--muted:#64748b;--border:rgba(15,23,42,.10);--border-strong:rgba(15,23,42,.16);
+--primary:#2563eb;--primary-2:#38bdf8;--primary-rgb:37,99,235;
+--danger-rgb:220,38,38;--success:#16a34a;--success-rgb:22,163,74;--warn-rgb:217,119,6;
+--info-bg:rgba(37,99,235,.07);--info-border:rgba(37,99,235,.24);
+--warn-bg:rgba(245,158,11,.10);--warn-border:rgba(245,158,11,.30);
+--err-bg:rgba(220,38,38,.08);--err-border:rgba(220,38,38,.30);
+--shadow-sm:0 1px 2px rgba(15,23,42,.05),0 1px 0 rgba(255,255,255,.8) inset;
+--shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.06),0 24px 56px rgba(15,23,42,.08),0 1px 0 rgba(255,255,255,.85) inset;
+--focus-ring:0 0 0 2px var(--panel),0 0 0 4px rgba(var(--primary-rgb),.42);
+--inset-highlight:rgba(255,255,255,.72);
+--radius-sm:10px;--radius:14px;--radius-lg:20px;--card-w:800px;--sidebar-w:272px;
+--sp-xs:4px;--sp-sm:8px;--sp-md:14px;--sp-lg:24px;--sp-xl:36px;
+--ease-out:cubic-bezier(.16,1,.3,1);--anim-fast:160ms;--anim:240ms;
+--font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+--font-mono:ui-monospace,SFMono-Regular,"Cascadia Code",Menlo,Consolas,monospace}
+html[data-theme="dark"]{color-scheme:dark;
+--bg:#070b16;--panel:#0f172a;--panel-2:#131c30;--panel-strong:#1a2540;--panel-rgb:15,23,42;
+--text:#e6edf7;--muted:#94a3b8;--border:rgba(148,163,184,.14);--border-strong:rgba(148,163,184,.24);
+--primary:#60a5fa;--primary-2:#22d3ee;--primary-rgb:96,165,250;
+--danger-rgb:248,113,113;--success:#4ade80;--success-rgb:74,222,128;--warn-rgb:251,191,36;
+--info-bg:rgba(96,165,250,.10);--info-border:rgba(96,165,250,.28);
+--warn-bg:rgba(245,158,11,.08);--warn-border:rgba(245,158,11,.30);
+--err-bg:rgba(248,113,113,.08);--err-border:rgba(248,113,113,.30);
+--shadow-sm:0 1px 2px rgba(0,0,0,.3),0 1px 0 rgba(255,255,255,.04) inset;
+--shadow:0 1px 2px rgba(0,0,0,.2),0 10px 28px rgba(0,0,0,.3),0 28px 64px rgba(0,0,0,.38),0 1px 0 rgba(255,255,255,.05) inset;
+--inset-highlight:rgba(255,255,255,.05)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 var(--font-sans)}
+.app{display:grid;grid-template-columns:var(--sidebar-w) 1fr;min-height:100vh}
+.sidebar{position:sticky;top:0;height:100vh;padding:var(--sp-md) var(--sp-sm);border-right:1px solid var(--border);
+background:linear-gradient(180deg,rgba(var(--panel-rgb),.84) 0%,rgba(var(--panel-rgb),.72) 100%);
+box-shadow:var(--shadow-sm);display:flex;flex-direction:column;overflow:hidden;z-index:10}
+.sidebar-brand{display:flex;align-items:center;gap:10px;padding:9px 12px var(--sp-md);border-bottom:1px solid var(--border)}
+.sidebar-brand .logo{width:28px;height:28px;flex-shrink:0;color:var(--primary)}
+.sidebar-brand .title{font-weight:800;font-size:1rem;letter-spacing:-.01em;color:var(--text);line-height:1.25}
+.sidebar-brand .title small{display:block;font-size:.68rem;font-weight:600;color:var(--muted);letter-spacing:.04em;margin-top:2px}
+.sidebar-controls{display:grid;gap:10px;padding:var(--sp-md) 10px}
+.control-row{display:grid;grid-template-columns:58px 1fr;align-items:center;gap:10px;color:var(--muted);font-size:.8rem;font-weight:600}
+.control-row select{width:100%;padding:8px 30px 8px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);
+background:var(--panel);color:var(--text);outline:none;font:inherit;font-size:.82rem;font-weight:500;cursor:pointer;appearance:none;
+background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);
+background-repeat:no-repeat;background-position:calc(100% - 15px) 52%,calc(100% - 10px) 52%;background-size:5px 5px}
+.nav{padding:6px 4px 0;flex:1;overflow-y:auto;scrollbar-width:thin}
+.nav-section{margin-top:var(--sp-md)}
+.nav-section:first-child{margin-top:0}
+.nav-section-title{font-size:.7rem;text-transform:uppercase;letter-spacing:1.4px;color:var(--muted);padding:8px 12px 4px;opacity:.75}
+.nav-link{position:relative;display:flex;align-items:center;gap:10px;width:100%;padding:10px 14px;border-radius:var(--radius-sm);
+color:var(--muted);text-decoration:none;font:inherit;font-size:.9rem;font-weight:600;border:1px solid transparent;background:none;cursor:pointer;text-align:left;overflow:hidden;
+transition:background var(--anim-fast) var(--ease-out),border-color var(--anim-fast) var(--ease-out),color var(--anim-fast) var(--ease-out),transform var(--anim-fast) var(--ease-out)}
+.nav-link::before{content:"";position:absolute;left:0;top:50%;width:3px;height:0;background:linear-gradient(180deg,var(--primary),var(--primary-2));border-radius:0 3px 3px 0;transform:translateY(-50%);transition:height var(--anim) var(--ease-out)}
+.nav-link:hover{background:rgba(var(--primary-rgb),.07);border-color:rgba(var(--primary-rgb),.16);color:var(--text);transform:translateX(2px)}
+.nav-link:hover::before{height:16px}
+.nav-link.active{background:linear-gradient(90deg,rgba(var(--primary-rgb),.14),rgba(var(--primary-rgb),.04) 70%);border-color:rgba(var(--primary-rgb),.22);color:var(--text);box-shadow:0 1px 0 var(--inset-highlight) inset}
+.nav-link.active::before{height:60%}
+.nav-link .dot{width:7px;height:7px;border-radius:999px;background:var(--primary);box-shadow:0 0 0 3px rgba(var(--primary-rgb),.12);opacity:.52;flex-shrink:0;transition:opacity var(--anim-fast)}
+.nav-link.active .dot{opacity:1;box-shadow:0 0 0 4px rgba(var(--primary-rgb),.18)}
+.sidebar-foot{margin-top:auto;padding:10px 12px 4px;font-size:.72rem;color:var(--muted);overflow-wrap:anywhere;border-top:1px solid var(--border)}
+.main{padding:var(--sp-xl) var(--sp-lg) calc(var(--sbh,96px) + 24px);display:grid;gap:var(--sp-md);align-content:start}
+#m{position:relative;width:100%;max-width:var(--card-w);margin:0 auto;border:1px solid var(--border);
+background:linear-gradient(180deg,rgba(var(--panel-rgb),.92),rgba(var(--panel-rgb),.78)),var(--panel);
+border-radius:var(--radius-lg);box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column;min-height:clamp(360px,calc(100vh - 240px),440px)}
+#m::before{content:"";position:absolute;top:0;right:0;left:0;height:1px;background:linear-gradient(90deg,transparent,rgba(var(--primary-rgb),.55),rgba(var(--primary-rgb),.2) 60%,transparent);pointer-events:none}
+.card-head{padding:18px 22px 8px;position:relative;z-index:1}
+.card-main{flex:1;display:flex;flex-direction:column;gap:var(--sp-md);padding:var(--sp-md) 22px 18px;position:relative;z-index:1}
+.card-foot{margin-top:auto;padding:0 22px 22px;position:relative;z-index:1}
+.upload-hero{width:48px;height:48px;margin:2px auto 10px;border-radius:50%;display:grid;place-items:center;color:var(--primary);
+background:radial-gradient(circle at 50% 35%,rgba(var(--primary-rgb),.18),transparent 70%),linear-gradient(180deg,rgba(var(--primary-rgb),.1),rgba(var(--primary-rgb),.03));
+border:1px solid rgba(var(--primary-rgb),.22);box-shadow:0 0 0 4px rgba(var(--primary-rgb),.05),0 1px 0 var(--inset-highlight) inset}
+h1{font-weight:800;font-size:1.5rem;line-height:1.25;letter-spacing:-.02em;margin:10px 0 0;text-align:center;color:var(--text)}
+h1::after{content:"";display:block;width:64px;height:3px;margin:10px auto 0;border-radius:999px;background:linear-gradient(90deg,var(--primary),var(--primary-2));box-shadow:0 2px 8px rgba(var(--primary-rgb),.3)}
+.sub-hint{color:var(--muted);font-size:.88rem;line-height:1.55;margin:10px 0 0;text-align:center}
+.sub-hint strong{color:var(--text)}
+h3{font-size:.95rem;margin:0 0 6px;color:var(--text)}
+p{color:var(--muted);line-height:1.55;margin:0}
+.i{border-radius:var(--radius-sm);text-align:left;padding:12px 16px;line-height:1.55;box-shadow:0 1px 0 var(--inset-highlight) inset;font-size:.85rem}
+.i.w{background:var(--warn-bg);border:1px solid var(--warn-border)}
+.i.info{background:var(--info-bg);border:1px solid var(--info-border)}
+.i.e{background:var(--err-bg);border:1px solid var(--err-border)}
+.i strong{display:block;margin:0 0 4px;color:var(--text);font-size:.88rem}
+.i ul{margin:0;padding-left:18px;color:var(--muted);font-size:.84rem}
+.i ul li{margin:2px 0}
+.i code,.settings-help code,.stat-sub code{font-family:var(--font-mono);font-size:.82em;padding:1px 5px;border-radius:5px;background:rgba(var(--primary-rgb),.10);color:var(--text)}
+.sysinfo{padding:10px 14px;border-radius:var(--radius-sm);border:1px solid var(--border);
+background:linear-gradient(180deg,rgba(var(--primary-rgb),.05),transparent 60%),var(--panel-2);
+color:var(--muted);font-size:.79rem;line-height:1.5;text-align:left;overflow-wrap:anywhere;box-shadow:var(--shadow-sm)}
+.settings-page{display:grid;gap:var(--sp-md)}
+.settings-section{display:grid;gap:10px;padding:var(--sp-md);border:1px solid var(--border);background:var(--panel-2);border-radius:var(--radius);box-shadow:var(--shadow-sm)}
+.settings-heading{margin:0;font-size:.84rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.settings-help{margin:0;font-size:.8rem;color:var(--muted);line-height:1.5;text-align:left}
+.status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px}
+.stat-card{padding:11px 13px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--panel-strong);box-shadow:var(--shadow-sm);display:grid;gap:4px;align-content:start}
+.stat-label{font-size:.72rem;font-weight:600;color:var(--muted);letter-spacing:.03em}
+.stat-val{font-size:.93rem;font-weight:700;color:var(--text);display:flex;align-items:center;gap:6px;flex-wrap:wrap;line-height:1.3}
+.stat-sub{font-size:.74rem;color:var(--muted);overflow-wrap:anywhere;line-height:1.4}
+.badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:.7rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;vertical-align:middle}
+.badge-ok{background:rgba(var(--success-rgb),.14);color:var(--success);border:1px solid rgba(var(--success-rgb),.3)}
+.badge-warn{background:rgba(var(--warn-rgb),.14);color:rgb(var(--warn-rgb));border:1px solid rgba(var(--warn-rgb),.32)}
+.badge-info{background:rgba(var(--primary-rgb),.12);color:var(--primary);border:1px solid rgba(var(--primary-rgb),.28)}
+.badge-prot{background:rgba(var(--warn-rgb),.12);color:rgb(var(--warn-rgb));border:1px solid rgba(var(--warn-rgb),.30)}
+.badge-err{background:rgba(var(--danger-rgb),.12);color:rgb(var(--danger-rgb));border:1px solid rgba(var(--danger-rgb),.32)}
+.mode-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.mode-btn{appearance:none;text-align:left;padding:12px 14px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--panel-strong);color:var(--text);cursor:pointer;font:inherit;display:grid;gap:4px;box-shadow:var(--shadow-sm);
+transition:border-color var(--anim-fast),background var(--anim-fast),transform var(--anim-fast) var(--ease-out),box-shadow var(--anim-fast)}
+.mode-btn:hover:not(:disabled){border-color:rgba(var(--primary-rgb),.45);background:rgba(var(--primary-rgb),.05);transform:translateY(-1px)}
+.mode-btn.selected{border-color:var(--primary);background:linear-gradient(180deg,rgba(var(--primary-rgb),.13),rgba(var(--primary-rgb),.04));box-shadow:0 0 0 1px rgba(var(--primary-rgb),.28),var(--shadow-sm)}
+.mode-btn.danger-mode:hover:not(:disabled){border-color:rgba(var(--danger-rgb),.5);background:rgba(var(--danger-rgb),.06)}
+.mode-btn.danger-mode.selected{border-color:rgb(var(--danger-rgb));background:rgba(var(--danger-rgb),.10);box-shadow:0 0 0 1px rgba(var(--danger-rgb),.3),var(--shadow-sm)}
+.mode-title{font-size:.88rem;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.mode-desc{font-size:.76rem;color:var(--muted);line-height:1.45}
+.pill-row{display:flex;gap:8px;flex-wrap:wrap}
+.pill-btn{appearance:none;padding:7px 14px;border-radius:999px;border:1px solid var(--border-strong);background:var(--panel-strong);color:var(--text);font:inherit;font-size:.82rem;font-weight:600;cursor:pointer;box-shadow:var(--shadow-sm);transition:border-color var(--anim-fast),background var(--anim-fast)}
+.pill-btn:hover:not(:disabled){border-color:rgba(var(--primary-rgb),.45);background:rgba(var(--primary-rgb),.06)}
+.pill-btn.selected{border-color:var(--primary);background:rgba(var(--primary-rgb),.15);color:var(--primary)}
+.form-row{width:min(540px,100%);margin:4px auto 0;display:grid;gap:10px}
+.form-row-2{grid-template-columns:1fr 1fr}
+.field{display:grid;gap:5px;text-align:left}
+.field label{color:var(--muted);font-size:.78rem;font-weight:600}
+.field-control{width:100%;padding:9px 12px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--panel-strong);color:var(--text);outline:none;font:inherit;font-size:.85rem}
+.field-control:focus{border-color:rgba(var(--primary-rgb),.55);box-shadow:var(--focus-ring)}
+.env-grid{display:grid;gap:8px}
+.env-row{display:grid;grid-template-columns:168px 1fr;gap:10px;align-items:center}
+.env-row code{font-family:var(--font-mono);font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
+.form-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:6px}
+.form-actions.left{justify-content:flex-start}
+input[type="file"]{display:none}
+.file{position:relative;display:flex;align-items:center;gap:10px;width:min(540px,100%);margin:0 auto;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-strong);cursor:pointer;transition:border-color var(--anim-fast)}
+.file:hover{border-color:var(--border-strong)}
+.file b{font-weight:600;white-space:nowrap;padding:5px 12px;border:1px solid var(--border);border-radius:8px;font-size:.82rem;color:var(--text);background:var(--panel-2)}
+.file span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.85rem}
+input[type="text"]{font:inherit;padding:9px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--panel-strong);color:var(--text);outline:none}
+input[type="text"]:focus{border-color:rgba(var(--primary-rgb),.55);box-shadow:var(--focus-ring)}
+button.button{appearance:none;position:relative;margin:4px 0;border:1px solid rgba(var(--primary-rgb),.4);
+background:linear-gradient(180deg,rgba(var(--primary-rgb),1) 0%,rgba(var(--primary-rgb),.82) 100%);
+color:#fff;border-radius:var(--radius);padding:10px 20px;font:inherit;font-size:.88rem;font-weight:700;cursor:pointer;letter-spacing:.01em;overflow:hidden;
+box-shadow:0 1px 0 rgba(255,255,255,.3) inset,0 -1px 0 rgba(0,0,0,.1) inset,0 4px 10px rgba(var(--primary-rgb),.2),0 12px 28px rgba(var(--primary-rgb),.18);
+transition:transform var(--anim-fast) var(--ease-out),filter var(--anim-fast),box-shadow var(--anim)}
+button.button:hover:not(:disabled){filter:brightness(1.07);transform:translateY(-1px)}
+button.button.button-danger{border-color:rgba(220,38,38,.46);background:linear-gradient(180deg,rgba(239,68,68,.98) 0%,rgba(185,28,28,.86) 100%);box-shadow:0 1px 0 rgba(255,255,255,.26) inset,0 -1px 0 rgba(0,0,0,.12) inset,0 4px 12px rgba(var(--danger-rgb),.22),0 12px 28px rgba(var(--danger-rgb),.24)}
+button.button.plain{border-color:var(--border-strong);background:var(--panel-strong);color:var(--text);box-shadow:var(--shadow-sm)}
+button:disabled,input:disabled,select:disabled{opacity:.48;cursor:not-allowed;filter:none;transform:none}
+.bar{--percent:0;height:12px;width:min(540px,100%);background-color:rgba(100,116,139,.14);border:1px solid var(--border);border-radius:999px;margin:0 auto;overflow:hidden;position:relative;box-shadow:0 1px 2px rgba(15,23,42,.08) inset}
+.bar::before{content:"";display:block;width:calc(1% * var(--percent));height:100%;border-radius:999px;
+background:linear-gradient(180deg,rgba(255,255,255,.3),transparent 60%),linear-gradient(90deg,var(--primary),var(--primary-2));
+box-shadow:0 0 12px rgba(var(--primary-rgb),.35);transition:width var(--anim) var(--ease-out)}
+.bar-text{display:none;font-size:.82rem;font-weight:600;color:var(--primary);text-align:center;margin-top:4px;font-variant-numeric:tabular-nums}
+.confirm-box{width:min(540px,100%);margin:6px auto 0;padding:10px 14px;border-radius:var(--radius-sm);border:1px solid rgba(var(--primary-rgb),.3);
+background:linear-gradient(180deg,rgba(var(--primary-rgb),.06),transparent 60%),var(--panel-2);text-align:left;font-size:.82rem;color:var(--muted)}
+.confirm-box b{display:block;color:var(--text);overflow-wrap:anywhere;margin-bottom:2px}
+.confirm-box .form-actions{margin-top:8px}
+.console-card{width:100%}
+.termlike{background:#0a0f1a;color:#d6deea;border:1px solid rgba(148,163,184,.18);border-radius:var(--radius-sm);font-family:var(--font-mono);text-align:left;scrollbar-width:thin;white-space:pre-wrap;word-break:break-word}
+.console-output{height:300px;overflow:auto;font-size:.75rem;line-height:1.55;padding:14px}
+.console-toolbar{display:flex;gap:10px;align-items:center;margin-top:10px}
+.console-toolbar input{flex:1;min-width:0}
+.table-wrap{width:100%;overflow-x:auto;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--panel-strong);box-shadow:var(--shadow-sm)}
+table{width:100%;border-collapse:collapse;font-size:.8rem}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--border);vertical-align:middle}
+th{color:var(--muted);font-weight:600;background:var(--panel-2)}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+td.act{white-space:nowrap}
+.vol-name{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600}
+.statusbar{position:fixed;bottom:0;left:var(--sidebar-w);right:0;background:linear-gradient(180deg,rgba(var(--panel-rgb),.94),rgba(var(--panel-rgb),.88));border-top:1px solid var(--border);
+backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:10px var(--sp-lg) 12px;z-index:20}
+.statusbar .inner{width:100%;max-width:var(--card-w);margin:0 auto}
+.statusbar .top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#state{font-weight:700;font-size:.9rem}
+#transfer{color:var(--muted);font-variant-numeric:tabular-nums;font-size:.8rem}
+button.mini{border:1px solid var(--border-strong);border-radius:8px;background:var(--panel-strong);color:var(--text);font:inherit;font-size:.77rem;padding:4px 10px;cursor:pointer}
+button.mini:hover:not(:disabled){border-color:rgba(var(--primary-rgb),.45)}
+.logpanel{margin-top:8px;border-top:1px dashed var(--border);padding-top:6px}
+.log-head{display:flex;gap:10px;align-items:center}
+#logLatest{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem;color:var(--muted)}
+.log-body{margin:6px 0 0;padding:10px 14px;font-size:.74rem;line-height:1.6;max-height:200px;overflow:auto}
+.log-body .err{color:#f87171}
+.log-body .ok{color:#4ade80}
+.log-body .head{color:#7dd3fc;font-weight:600}
+[hidden]{display:none!important}
+@media(max-width:860px){
+.app{grid-template-columns:1fr}
+.sidebar{position:static;height:auto}
+.nav{display:grid;grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:4px;padding:6px 8px}
+.nav-section{margin-top:6px}
+.sidebar-foot{display:none}
+.main{padding:var(--sp-lg) 12px calc(var(--sbh,96px) + 24px)}
+.statusbar{left:0}
+.form-row-2,.mode-grid{grid-template-columns:1fr}
+.env-row{grid-template-columns:1fr;gap:4px}
+}
+</style>
+</head>
+<body><div class="app">
+<aside class="sidebar">
+<div class="sidebar-brand">
+<svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="15" x2="4" y2="15"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="15" x2="23" y2="15"></line></svg>
+<div class="title">TEWA-1108V 恢复与双启动<small>U-Boot 2026.07 / BCM68560_B1</small></div>
+</div>
+<div class="sidebar-controls">
+<div class="control-row"><div>🌓 主题</div><select id="theme_select"><option value="auto">自动</option><option value="light">浅色</option><option value="dark">深色</option></select></div>
+</div>
+<nav class="nav" id="nav">
+<div class="nav-section">
+<div class="nav-section-title">启动与升级</div>
+<button class="nav-link active" data-sec="dualboot"><span class="dot"></span><span>启动与双启动</span></button>
+<button class="nav-link" data-sec="firmware"><span class="dot"></span><span>固件升级</span></button>
+<button class="nav-link" data-sec="uboot"><span class="dot"></span><span>更新定制 U-Boot</span></button>
+<button class="nav-link" data-sec="factory"><span class="dot"></span><span>Factory 板级数据</span></button>
+</div>
+<div class="nav-section">
+<div class="nav-section-title">存储与调试</div>
+<button class="nav-link" data-sec="ubi"><span class="dot"></span><span>UBI 管理</span></button>
+<button class="nav-link" data-sec="backup"><span class="dot"></span><span>分区与卷备份</span></button>
+<button class="nav-link" data-sec="env"><span class="dot"></span><span>环境变量</span></button>
+<button class="nav-link" data-sec="console"><span class="dot"></span><span>网页终端</span></button>
+</div>
+</nav>
+<div class="sidebar-foot" id="sideVersion">—</div>
+</aside>
+<div class="main">
+<div id="m">
+
+<section id="sec-dualboot">
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path><line x1="12" y1="2" x2="12" y2="12"></line></svg></div>
+<h1>启动与双启动</h1>
+<p class="sub-hint">TEWA-1108V 原厂 FLD 链与第三方 OpenWrt 双系统管理</p>
+</div>
+<div class="card-main">
+<div class="sysinfo" id="deviceInfo">正在读取设备信息…</div>
+
+<div class="i info">
+<strong>物理按键强制恢复说明</strong>
+<div>开机时按住机身 <b>Reset 复位键</b> 直至前面板 <b>6 颗指示灯开始往返流水灯</b> 后松手，即可强制进入本 Web 恢复模式。原厂 FLD 签名 <code>loader</code> 与核心引导卷（<code>metadata1/2</code>、<code>bootfs1/2</code>）永久锁定不可删改。</div>
+</div>
+
+<div class="i info" id="pureOwrtBanner" hidden>
+<strong>纯净 OpenWrt 大空间模式（已重建 UBI）</strong>
+<div>原厂系统卷（<code>apps</code> / <code>rootfs2</code> 等）已清理，<code>image</code> 分区可用空间已释放给 OpenWrt。如需恢复原厂双启动，可在「分区与卷备份」页按原 <code>vol_id</code> 导回备份卷。</div>
+</div>
+
+<div class="i w" id="initPersistBox" hidden>
+<strong>尚未初始化持久化卷（tewa_mode / tewa_env）</strong>
+<ul>
+<li>检测到 <code>tewa_mode</code> 或 <code>tewa_env</code> 卷尚未创建，当前启动偏好与环境变量无法持久保存。</li>
+<li>一键初始化仅利用 <code>image</code> 分区的空闲 UBI 空间创建独立卷（<code>vol_id &ge; 20</code>），绝不修改原厂卷或 <code>loader</code>。</li>
+</ul>
+<div class="form-actions left" style="margin-top:10px">
+<button id="initPersistBtn" class="button">初始化持久化卷 (tewa_mode / tewa_env)</button>
+</div>
+</div>
+
+<div class="status-grid">
+<div class="stat-card"><div class="stat-label">当前默认启动</div><div class="stat-val" id="stBootDefault">—</div><div class="stat-sub" id="stBootDefaultSub">读取中…</div></div>
+<div class="stat-card"><div class="stat-label">下次单次启动</div><div class="stat-val" id="stBootOnce">—</div><div class="stat-sub" id="stBootOnceSub">一次性覆盖</div></div>
+<div class="stat-card"><div class="stat-label">原厂链切换标志</div><div class="stat-val" id="stTewaMode">—</div><div class="stat-sub" id="stTewaModeSub"><code>tewa_mode</code> 卷</div></div>
+<div class="stat-card"><div class="stat-label">owrt 固件卷</div><div class="stat-val" id="stOwrt">—</div><div class="stat-sub" id="stOwrtSub">OpenWrt FIT 镜像</div></div>
+<div class="stat-card"><div class="stat-label">tewa_uboot 持久引导</div><div class="stat-val" id="stUboot">—</div><div class="stat-sub" id="stUbootSub">第二阶段定制 U-Boot</div></div>
+<div class="stat-card"><div class="stat-label">tewa_env 持久环境</div><div class="stat-val" id="stEnv">—</div><div class="stat-sub" id="stEnvSub">双卷冗余环境变量</div></div>
+<div class="stat-card"><div class="stat-label">Factory 板级数据</div><div class="stat-val" id="stFactory">—</div><div class="stat-sub" id="stFactorySub">64 KiB 硬件身份与光口校准</div></div>
+<div class="stat-card"><div class="stat-label">image UBI 剩余空间</div><div class="stat-val" id="stUbiFree">—</div><div class="stat-sub" id="stUbiFreeSub">可用动态卷空间</div></div>
+</div>
+
+<div class="settings-page">
+<div class="settings-section">
+<h3 class="settings-heading">立即启动</h3>
+<p class="settings-help">立即从当前状态启动 OpenWrt，或写入 <code>tewa_mode=ONCE</code> 重启进入原厂系统（下次重启将自动返回定制 U-Boot）。</p>
+<div class="form-actions">
+<button id="btnBootOpenwrt" class="button">立即启动第三方系统 (OpenWrt)</button>
+<button id="btnBootStockOnce" class="button plain">立即重启进入原厂系统 (单次)</button>
+</div>
+</div>
+
+<div class="settings-section">
+<h3 class="settings-heading">默认启动切换</h3>
+<p class="settings-help">设置每次开机时的默认启动目标（写入 <code>tewa_boot_default</code> 与 <code>tewa_mode</code> 持久卷）。</p>
+<div class="mode-grid" id="modeGrid">
+<button class="mode-btn" data-boot-mode="openwrt"><div class="mode-title"><span>OpenWrt 第三方系统</span><span class="badge badge-ok" hidden>当前</span></div><div class="mode-desc">开机后自动从 <code>owrt</code> 卷启动 OpenWrt，按 Reset 键仍可进入恢复模式。</div></button>
+<button class="mode-btn" data-boot-mode="stock"><div class="mode-title"><span>原厂（保留复位键恢复）</span><span class="badge badge-ok" hidden>当前</span></div><div class="mode-desc">先进入定制 U-Boot 检查 Reset 键，再以 <code>ONCE</code> 交接启动原厂系统。</div></button>
+<button class="mode-btn" data-boot-mode="recovery"><div class="mode-title"><span>Web 恢复模式</span><span class="badge badge-ok" hidden>当前</span></div><div class="mode-desc">每次开机自动停留在本 Web 恢复页面，适合集中调试与刷机。</div></button>
+<button class="mode-btn danger-mode" data-boot-mode="stock-direct"><div class="mode-title"><span>直通原厂（跳过定制 U-Boot）</span><span class="badge badge-err" hidden>当前</span></div><div class="mode-desc">写入 <code>tewa_mode=STOK</code>，原厂引导阶段直接跳过定制 U-Boot（Reset 恢复将失效）。</div></button>
+</div>
+</div>
+
+<div class="settings-section">
+<h3 class="settings-heading">下次单次启动覆盖（boot_once）</h3>
+<p class="settings-help">仅对下一次开机生效，启动一次后自动清除并恢复默认启动模式。</p>
+<div class="pill-row" id="bootOnceRow">
+<button class="pill-btn" data-boot-once="openwrt">下次启动 OpenWrt</button>
+<button class="pill-btn" data-boot-once="stock">下次启动原厂</button>
+<button class="pill-btn" data-boot-once="recovery">下次进 Web 恢复</button>
+<button class="pill-btn" data-boot-once="">清除单次覆盖</button>
+</div>
+</div>
+
+<div class="settings-section">
+<h3 class="settings-heading">内存启动（不写闪存）</h3>
+<p class="settings-help">上传 OpenWrt FIT (<code>.itb</code>) 或 ARM64 内核 <code>Image</code> (<code>.bin</code>/<code>.img</code>) 到 RAM 直接启动，不修改任何闪存数据。</p>
+<label class="file"><input id="initramfsFile" type="file" accept=".itb,.bin,.img"><b>选择文件</b><span>未选择文件</span></label>
+</div>
+
+<div class="settings-section">
+<h3 class="settings-heading">重启与控制</h3>
+<p class="settings-help">重启设备，或退出 Web 恢复返回串口命令行；如 <code>bootcmd</code> 被改动，可一键恢复为 <code>tewa_boot</code>。</p>
+<div class="form-actions">
+<button data-action="reset" class="button plain">重启设备</button>
+<button id="btnBootcmdDefault" class="button plain">恢复默认 bootcmd</button>
+<button data-action="exit" class="button plain">退出 Web 恢复（返回串口）</button>
+</div>
+</div>
+</div>
+</div>
+<div class="card-foot"><div class="i w"><strong>提示</strong>
+<ul><li>启动系统或重启后本 Web 页面会断开连接</li><li>开机时按住机身 Reset 复位键直至前面板 6 颗灯开始往返流水灯即可随时回到本页面</li></ul></div></div>
+</section>
+
+<section id="sec-firmware" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><line x1="8" y1="4" x2="8" y2="1"></line><line x1="16" y1="4" x2="16" y2="1"></line><line x1="8" y1="20" x2="8" y2="23"></line><line x1="16" y1="20" x2="16" y2="23"></line><line x1="1" y1="8" x2="4" y2="8"></line><line x1="1" y1="16" x2="4" y2="16"></line><line x1="20" y1="8" x2="23" y2="8"></line><line x1="20" y1="16" x2="23" y2="16"></line></svg></div>
+<h1>固件升级</h1>
+<p class="sub-hint">安全写入第三方 OpenWrt FIT 固件到 UBI 卷 <code>owrt</code></p>
+</div>
+<div class="card-main">
+<div class="sysinfo" id="fwStatus">正在读取 owrt 卷状态…</div>
+<div class="i info"><strong>原厂安全隔离保护</strong>
+<ul><li>本操作仅对独立的 <code>owrt</code> UBI 卷执行暂存写入与读回校验</li><li>原厂 FLD 签名 <code>loader</code> 以及 <code>bootfs1/2</code>、<code>rootfs1/2</code>、<code>apps</code>、<code>data</code> 等全部原厂卷均受保护，不会被修改</li></ul></div>
+<div class="settings-page"><div class="settings-section">
+<h3 class="settings-heading">OpenWrt FIT 镜像（owrt 卷）</h3>
+<p class="settings-help">支持 <code>.itb</code> / <code>.bin</code> 格式 FIT 固件（单次上传最大 64 MiB）。上传校验确认后再写入。</p>
+<label class="file"><input id="firmwareFile" type="file" accept=".itb,.bin"><b>选择文件</b><span>未选择文件</span></label>
+</div></div>
+</div>
+<div class="card-foot"><div class="i w"><strong>警告</strong>
+<ul><li>刷写期间请勿断电或拔网线</li><li>固件必须适用于 TEWA-1108V (BCM68560 ARM64)</li><li>刷写完成后可在「启动与双启动」页立即启动 OpenWrt</li></ul></div></div>
+</section>
+
+<section id="sec-uboot" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg></div>
+<h1>更新定制 U-Boot</h1>
+<p class="sub-hint">更新第二阶段定制 U-Boot（UBI 卷 <code>tewa_uboot</code>）</p>
+</div>
+<div class="card-main">
+<div class="sysinfo" id="ubootStatus">正在读取 tewa_uboot 卷状态…</div>
+<div class="i info"><strong>原厂一级引导保持原样</strong>
+<ul><li>本操作仅更新 <code>image</code> UBI 分区中的 <code>tewa_uboot</code> 卷，执行安全暂存写入与完整性校验</li><li>原厂 FLD 签名 <code>loader</code> 与 <code>bootfs</code> 均不被触碰，确保底层不破坏</li></ul></div>
+<div class="settings-page"><div class="settings-section">
+<h3 class="settings-heading">定制 U-Boot 镜像（u-boot.bin → tewa_uboot 卷）</h3>
+<p class="settings-help">请选择适用于 TEWA-1108V 的第二阶段定制 <code>u-boot.bin</code>。</p>
+<label class="file"><input id="ubootFile" type="file" accept=".bin,.img"><b>选择文件</b><span>未选择文件</span></label>
+</div></div>
+</div>
+<div class="card-foot"><div class="i w"><strong>警告</strong>
+<ul><li>更新期间请勿断电</li><li>请确认上传的 <code>u-boot.bin</code> 为 TEWA-1108V 定制编译版本</li></ul></div></div>
+</section>
+
+<section id="sec-factory" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"></path><path d="M2 17l10 5 10-5"></path><path d="M2 12l10 5 10-5"></path></svg></div>
+<h1>Factory 板级数据</h1>
+<p class="sub-hint">64 KiB 固定偏移 <code>factory</code> 静态卷（MAC / GPON SN / 光模块 BOB 校准 / Broadcom PSP）</p>
+</div>
+<div class="card-main">
+<div class="sysinfo" id="factoryStatus">正在读取 factory 卷状态…</div>
+<div class="status-grid" id="factoryGrid">
+<div class="stat-card"><div class="stat-label">基准 MAC</div><div class="stat-val" id="facMac">—</div><div class="stat-sub" id="facMacSub">0x1000 (mac-base)</div></div>
+<div class="stat-card"><div class="stat-label">GPON SN / Board ID</div><div class="stat-val" id="facGpon">—</div><div class="stat-sub" id="facBoardSub">0x1020 / 0x1070</div></div>
+<div class="stat-card"><div class="stat-label">光模块 BOB 芯片 / SN</div><div class="stat-val" id="facBob">—</div><div class="stat-sub" id="facBobSub">0x1130 / 0x1150</div></div>
+<div class="stat-card"><div class="stat-label">校准与 PSP 数据</div><div class="stat-val" id="facBlobs">—</div><div class="stat-sub" id="facBlobsSub">0x2000 BOSA / 0x6000 PSP</div></div>
+</div>
+<div class="settings-page">
+<div class="settings-section">
+<h3 class="settings-heading">步骤 1：迁移前导出原厂板级数据源</h3>
+<p class="settings-help">参考 <code>rtl9617c-factory</code> 流程：先从设备下载原始 <code>loader</code>（2 MiB）、<code>bob</code>（4 MiB，含 GN28L97B 激光校准）和 <code>data</code>（8 MiB，含 scratchpad/License），约 2.5 秒完成。</p>
+<div class="form-actions">
+<button id="btnBatchFactorySrc" class="button">一键下载 Factory 必备三件套 (loader + bob + data)</button>
+<button id="btnDownloadFactory" class="button plain">下载当前 factory 卷备份</button>
+</div>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">步骤 2：在主机生成 64 KiB Factory 镜像</h3>
+<p class="settings-help">使用配套零依赖 Python 工具提取纯硬件身份与光口校准数据（不含用户密码/Wi-Fi/LOID），生成与 OpenWrt <code>nvmem-layout</code> 对齐的 64 KiB <code>tewa-1108v-factory.bin</code>：</p>
+<pre class="termlike" style="min-height:auto;max-height:none;padding:10px 12px;font-size:12px">python3 tools/tewa_factory_gen.py \
+  --loader loader-main.bin --bob bob.bin --data data.bin \
+  -o tewa-1108v-factory.bin</pre>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">步骤 3：校验并写入 <code>factory</code> 静态卷</h3>
+<p class="settings-help">上传 65,536 字节（64 KiB）的 <code>tewa-1108v-factory.bin</code>；U-Boot 将校验 <code>TEWA1108VFAC</code> 魔数与双 CRC32 并执行暂存读回校验，写入 <code>vol_id &ge; 20</code> 的静态卷 <code>factory</code>。导入后即可安全执行 UBI 重建，不再受原厂 <code>bob</code>/<code>data</code>/<code>apps</code> 占用空间限制。</p>
+<label class="file"><input id="factoryFile" type="file" accept=".bin,.img"><b>选择 Factory 镜像</b><span>未选择文件</span></label>
+</div>
+</div>
+</div>
+<div class="card-foot"><div class="i info"><strong>说明</strong>
+<ul><li><code>factory</code> 卷位于 <code>vol_id &ge; 20</code>，静态卷自带 UBI CRC32，执行「安全重建 UBI」时会自动保留</li><li>若 <code>tewa_env</code> 中未设置 <code>ethaddr</code>，定制 U-Boot 会自动从 <code>factory</code> 读取本机原厂 MAC</li></ul></div></div>
+</section>
+
+<section id="sec-ubi" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2"></rect><path d="M7 2v20M17 2v20M2 12h20M2 7h20M2 17h20"></path></svg></div>
+<h1>UBI 管理</h1>
+<p class="sub-hint">查看并管理 <code>image</code> 分区 UBI 卷，支持 FLD 防变砖安全重建 UBI 释放 ~222 MiB 大空间</p>
+</div>
+<div class="card-main">
+<div class="sysinfo" id="ubiSummary">正在读取 UBI 信息…</div>
+<div class="settings-page">
+<div class="settings-section">
+<h3 class="settings-heading">UBI 卷列表（image）</h3>
+<div class="table-wrap" id="ubiTable"><div class="sysinfo">正在读取…</div></div>
+<div class="form-actions"><button id="ubiRefresh" class="button plain">刷新</button><button id="ubiAttach" class="button plain">附加 image</button><button id="ubiDetach" class="button plain">分离 UBI</button></div>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">安全重建 UBI（纯净 OpenWrt 大空间模式）</h3>
+<div class="i w" style="margin-bottom:12px">
+<strong>防变砖重建范围说明</strong>
+<ul>
+<li><b>永久锁定保留</b>：<code>metadata1/2</code>、<code>bootfs1/2</code>（FLD 签名引导链）、<code>tewa_uboot</code>、<code>tewa_mode</code>、<code>tewa_env/r</code> 以及已导入的 <code>factory</code> 卷（若尚未导入则自动创建 64 KiB 空 <code>factory</code> 卷）</li>
+<li><b>一键清理释放</b>：<code>apps</code> (104 MiB)、<code>frwk1/2</code> (32 MiB)、<code>rootfs1/2</code> (37 MiB)、<code>data</code> (8 MiB)、<code>bob</code> (4 MiB) 及旧第三方卷 → <b>可用空间立即提升至 ~222 MiB</b></li>
+<li><b>强烈建议先完成备份</b>：请先在「Factory 板级数据」或「分区与卷备份」下载原厂备份并导入 <code>factory.bin</code>，日后随时可导回原厂卷恢复双启动</li>
+</ul>
+</div>
+<label class="settings-help" style="display:flex;align-items:center;gap:8px;margin:0 0 12px"><input id="rebuildAck" type="checkbox"> 我已将原厂数据（<code>loader</code> / <code>bob</code> / <code>data</code> / <code>rootfs2</code>）备份到本机，确认执行防变砖 UBI 重建</label>
+<div class="form-actions"><button id="rebuildButton" class="button button-danger">安全重建 UBI（释放 ~222 MiB）</button></div>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">创建 UBI 卷</h3>
+<div class="form-row" style="grid-template-columns:2fr 2fr auto;align-items:end">
+<div class="field"><label for="ubiName">卷名</label><input id="ubiName" class="field-control" maxlength="31" placeholder="例如 rootfs_data"></div>
+<div class="field"><label for="ubiSize">大小（MB，0=剩余全部）</label><input id="ubiSize" class="field-control" type="number" min="0" value="0"></div>
+<div class="field"><label for="ubiDynamic" class="settings-help" style="display:flex;align-items:center;gap:6px;margin:0 0 10px;white-space:nowrap"><input id="ubiDynamic" type="checkbox" checked> 动态卷</label></div>
+</div>
+<div class="form-actions"><button id="ubiCreate" class="button">创建卷</button></div>
+</div>
+</div>
+</div>
+<div class="card-foot"><div class="i w"><strong>保护说明</strong>
+<ul><li>核心引导卷（<code>metadata1/2</code>、<code>bootfs1/2</code>、<code>tewa_uboot</code>、<code>tewa_mode</code>、<code>tewa_env/r</code>）永远不可删改，彻底杜绝 FLD 变砖</li><li>自定义卷统一自动分配 <code>vol_id &ge; 20</code>，不与原厂卷 ID 冲突</li></ul></div></div>
+</section>
+
+<section id="sec-backup" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg></div>
+<h1>分区与卷备份</h1>
+<p class="sub-hint">一键备份原厂关键分区/卷、分段下载整片 Flash，以及按原 <code>vol_id</code> 导回原厂系统卷</p>
+</div>
+<div class="card-main">
+<div class="settings-page">
+<div class="settings-section">
+<h3 class="settings-heading">原厂一键顺序备份（重建 UBI 前强烈推荐）</h3>
+<p class="settings-help">浏览器将按顺序自动下载选定的一组关键备份文件到本地电脑（约 6.4 MB/s，如浏览器提示“允许下载多个文件”请点允许）。</p>
+<div class="form-actions">
+<button id="btnBackupFactorySet" class="button">一键备份 Factory 三件套 (loader + bob + data, ~14 MiB)</button>
+<button id="btnBackupStockCore" class="button plain">一键备份原厂核心卷 (+ rootfs2 + frwk2, ~49 MiB)</button>
+</div>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">单分区 / 单卷备份</h3>
+<div class="form-row">
+<div class="field"><label for="backupTarget">备份目标</label><select id="backupTarget" class="field-control"></select></div>
+<p class="settings-help" id="backupHint"></p>
+</div>
+<div class="form-actions"><button id="backupButton" class="button">下载备份</button></div>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">恢复原厂系统卷（按原始 <code>vol_id</code> 导回）</h3>
+<p class="settings-help">在执行「安全重建 UBI」之后，如需恢复原厂双启动，可将之前备份的原厂卷按原始 <code>vol_id</code> 导回（支持 <code>rootfs2</code> / <code>bob</code> / <code>data</code> / <code>frwk2</code> / <code>frwk1</code> / <code>apps</code> / <code>rootfs1</code>，最大 128 MiB）。核心 FLD 卷 <code>metadata1/2</code> 与 <code>bootfs1/2</code> 始终锁定不动。</p>
+<div class="form-row"><div class="field"><label for="restoreStockTarget">目标原厂卷</label><select id="restoreStockTarget" class="field-control">
+<option value="rootfs2">rootfs2（vol_id=6 · 原厂主根文件系统）</option>
+<option value="bob">bob（vol_id=13 · 原厂光模块校准）</option>
+<option value="data">data（vol_id=10 · 原厂配置与 License）</option>
+<option value="frwk2">frwk2（vol_id=18 · SAF 框架 2）</option>
+<option value="frwk1">frwk1（vol_id=17 · SAF 框架 1）</option>
+<option value="apps">apps（vol_id=0 · 原厂应用卷）</option>
+<option value="rootfs1">rootfs1（vol_id=4 · 原厂备槽根文件系统）</option>
+</select></div></div>
+<label class="file"><input id="restoreStockFile" type="file" accept=".bin,.ubifs,.img"><b>选择原厂卷镜像</b><span>未选择文件</span></label>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">写入自定义 UBI 卷</h3>
+<p class="settings-help">向非保护的自定义 UBI 卷（如 <code>owrt</code>、<code>rootfs_data</code>）写入原始镜像数据；核心卷与 <code>factory</code> 卷使用各自专用校验入口。</p>
+<div class="form-row"><div class="field"><label for="writeTarget">目标 UBI 卷</label><select id="writeTarget" class="field-control"></select></div></div>
+<label class="file"><input id="partitionFile" type="file" accept=".bin,.itb,.img"><b>选择文件</b><span>未选择文件</span></label>
+</div>
+</div>
+</div>
+<div class="card-foot"><div class="i w"><strong>说明</strong>
+<ul><li>MTD 备份（<code>nand0</code> / <code>loader</code> / <code>image</code>）为物理主数据，坏块填充 <code>FF</code>，不包含 OOB</li><li>大分区采用 4 MiB 分段下载，下载期间请保持页面开启</li><li>为避免破坏原厂 FLD 引导，已永久禁用原厂 <code>loader</code> 写入、整片覆盖与坏块清除</li></ul></div></div>
+</section>
+
+<section id="sec-env" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg></div>
+<h1>环境变量</h1>
+<p class="sub-hint">管理双启动参数、恢复服务网络设置与自定义 U-Boot 环境变量</p>
+</div>
+<div class="card-main">
+<div class="i w" id="envPersistWarn" hidden><strong>提示：tewa_env 持久卷尚未创建</strong><div>请先在「启动与双启动」页点击初始化持久化卷，否则环境变量保存可能无法持久化。</div></div>
+<div class="settings-page">
+<div class="settings-section">
+<h3 class="settings-heading">启动、恢复服务与网络</h3>
+<div class="env-grid" id="envGrid"></div>
+<div class="form-actions left"><button id="envBootcmdBtn" class="button plain">恢复默认 bootcmd (tewa_boot)</button></div>
+</div>
+<div class="settings-section">
+<h3 class="settings-heading">新增或修改其他变量</h3>
+<div class="form-row form-row-2">
+<div class="field"><label for="envName">变量名</label><input id="envName" class="field-control" type="text" placeholder="例如 serverip" autocomplete="off" spellcheck="false"></div>
+<div class="field"><label for="envValue">值</label><input id="envValue" class="field-control" type="text" placeholder="留空表示删除" autocomplete="off" spellcheck="false"></div>
+</div>
+<div class="form-actions"><button id="envClear" class="button button-danger">清空所有 env</button><button id="envButton" class="button">保存修改</button></div>
+</div>
+</div>
+</div>
+<div class="card-foot"><div class="i w"><strong>说明</strong>
+<ul><li>关闭 DHCP（<code>httpd_dhcp=0</code>）时，需先确认 <code>httpd_ipaddr</code> 正确以便访问本页面</li><li><code>bootcmd</code> 默认应为 <code>tewa_boot</code>，用于执行双启动与 Reset 键检测</li></ul></div></div>
+</section>
+
+<section id="sec-console" hidden>
+<div class="card-head">
+<div class="upload-hero"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"></polyline><line x1="12" y1="19" x2="20" y2="19"></line></svg></div>
+<h1>网页终端</h1>
+<p class="sub-hint">执行 U-Boot 交互命令（支持上下方向键翻阅历史）</p>
+</div>
+<div class="card-main">
+<div class="console-card">
+<div class="console-output termlike" id="consoleLog"></div>
+<div class="console-toolbar">
+<input id="command" class="field-control" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入命令，例如 mtd list、ubi info l、printenv">
+<button id="commandButton" class="button">执行</button>
+</div>
+<div class="console-toolbar">
+<button id="consoleClear" class="button plain">清空</button>
+<button data-action="exit" class="button plain">返回串口</button>
+</div>
+</div>
+</div>
+<div class="card-foot"><div class="i w"><strong>警告</strong>
+<ul><li>此终端拥有完整 U-Boot 权限，可执行任意命令</li><li>请勿手动擦写原厂 <code>loader</code> 分区或原厂 UBI 卷</li></ul></div></div>
+</section>
+
+</div>
+</div>
+<div class="statusbar"><div class="inner">
+<div class="top"><span id="state">—</span><span id="transfer"></span><button id="cancel" class="mini" hidden>取消传输</button></div>
+<div class="bar" id="progressBar" style="display:none"></div>
+<span class="bar-text" id="barText"></span>
+<div class="logpanel">
+<div class="log-head"><button id="logToggle" class="mini plain">日志 ▸</button><span id="logLatest"></span><button id="logClear" class="mini plain">清空</button></div>
+<div class="log-body termlike" id="output" hidden></div>
+</div>
+</div></div>
+</div>
+<script>
+'use strict';
+const PHASE={idle:'就绪',upload:'上传中',download:'下载中',queued:'等待执行',working:'正在处理',done:'完成',error:'操作失败',erase:'擦除中',create:'创建卷',ready:'上传完成','backup-ready':'备份已就绪',verify:'校验中',write:'写入中',boot:'正在启动'};
+const CORE_LOCKED=new Set(['metadata1','metadata2','bootfs1','bootfs2','tewa_uboot','tewa_mode','tewa_env','tewa_env_r']);
+const STOCK_OS_VOLS=new Set(['apps','rootfs1','rootfs2','data','bob','frwk1','frwk2']);
+const STOCK_VOLS=new Set([...CORE_LOCKED,...STOCK_OS_VOLS,'factory']);
+const TEWA_VOLS={owrt:'OpenWrt 固件卷',tewa_uboot:'定制 U-Boot 卷',tewa_mode:'双启动切换标志',tewa_env:'持久环境变量',tewa_env_r:'持久环境冗余卷',factory:'板级 Factory'};
+const MODE_LABEL={openwrt:'OpenWrt 第三方系统',stock:'原厂（保留复位键恢复）',recovery:'Web 恢复模式','stock-direct':'直通原厂（跳过定制 U-Boot）'};
+const ONCE_LABEL={'':'未设置（按默认启动）',openwrt:'OpenWrt（单次）',stock:'原厂系统（单次）',recovery:'Web 恢复（单次）'};
+const TEWA_MODE_LABEL={custom:'custom（定制 U-Boot）','stock-once':'stock-once（单次原厂）','stock-perm':'stock-perm（直通原厂）',none:'未创建'};
+const MAX_UPLOAD=128*1024*1024;
+const FACTORY_SIZE=65536;
+let localBusy=false,remoteBusy=true,activeXHR=null,targets=[],rebooting=false,ubiPart='image',devInfo={};
+let envSaved={},cmdHistory=[],cmdHistIdx=-1;
+const el=id=>document.getElementById(id),text=(id,value)=>{const n=el(id);if(n)n.textContent=value};
+function logScroll(body){
+ if(body.scrollHeight-body.scrollTop-body.clientHeight<48)body.scrollTop=body.scrollHeight;
+}
+function logLine(msg,cls){
+ const body=el('output'),line=document.createElement('div');
+ if(cls)line.className=cls;
+ line.textContent='['+new Date().toTimeString().slice(0,8)+'] '+msg;
+ body.append(line);
+ text('logLatest',msg);
+ if(!body.hidden)logScroll(body);
+}
+function logBlock(msg){
+ const body=el('output'),head=document.createElement('div'),pre=document.createElement('div');
+ head.className='head';head.textContent='['+new Date().toTimeString().slice(0,8)+'] 任务输出';
+ pre.textContent=msg;
+ body.append(head,pre);
+ text('logLatest','任务输出（'+msg.split('\n').length+' 行）');
+ if(!body.hidden)logScroll(body);
+}
+const esc=x=>String(x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function bytes(n){
+ n=Number(n)||0;
+ return n>=1048576?(n/1048576).toFixed(2)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';
+}
+/* ── 主题 ── */
+function applyTheme(v){
+ const dark=v==='auto'?matchMedia('(prefers-color-scheme: dark)').matches:v==='dark';
+ document.documentElement.dataset.theme=dark?'dark':'light';
+ localStorage.setItem('tewa_theme',v);
+}
+el('theme_select').onchange=e=>applyTheme(e.target.value);
+el('theme_select').value=localStorage.getItem('tewa_theme')||'auto';
+applyTheme(el('theme_select').value);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if((localStorage.getItem('tewa_theme')||'auto')==='auto')applyTheme('auto')});
+/* ── 导航与控件状态 ── */
+function controls(){
+ document.querySelectorAll('.card-main button,.card-main input,.card-main select').forEach(e=>{
+  e.disabled=e.dataset.locked==='1'||localBusy||remoteBusy;
+ });
+ el('cancel').disabled=false;
+ el('cancel').hidden=!activeXHR;
+}
+function sec(name){
+ document.querySelectorAll('#nav .nav-link').forEach(b=>b.classList.toggle('active',b.dataset.sec===name));
+ document.querySelectorAll('#m>section').forEach(s=>{s.hidden=s.id!=='sec-'+name});
+}
+function normalizeTargets(s){
+ if(Array.isArray(s.targets))return s.targets;
+ const list=[];
+ if(Array.isArray(s.mtd))for(const m of s.mtd)list.push({kind:'mtd',name:m.name,size:Number(m.size)||0,whole:Boolean(m.whole)});
+ if(Array.isArray(s.ubi))for(const u of s.ubi)list.push({kind:'ubi',name:u.name,size:Number(u.size??u.used_bytes)||0,reserved:Number(u.reserved??u.reserved_bytes)||0});
+ return list;
+}
+const ubiTargets=()=>targets.filter(v=>v.kind==='ubi');
+const writableUbiTargets=()=>ubiTargets().filter(v=>!STOCK_VOLS.has(v.name));
+function hint(){
+ const v=targets[Number(el('backupTarget').value)];
+ if(!v){text('backupHint','');return}
+ if(v.whole||v.name==='nand0')text('backupHint','整片 NAND Flash 物理主数据镜像（坏块填充 FF，不含 OOB），建议归档留存。');
+ else if(v.name==='loader')text('backupHint','原厂 FLD 签名一级引导分区（只读备份）。');
+ else if(v.name==='image')text('backupHint','承载全部 UBI 卷的 MTD 主分区物理主数据。');
+ else if(v.kind==='mtd')text('backupHint','MTD 物理主数据备份，坏块填充 FF，不包含 OOB。');
+ else if(v.name==='owrt')text('backupHint','当前安装的第三方 OpenWrt FIT 固件卷。');
+ else if(v.name==='tewa_uboot')text('backupHint','当前持久化的第二阶段定制 U-Boot 镜像卷。');
+ else if(v.name==='factory')text('backupHint','64 KiB 固定偏移板级 Factory 静态卷（MAC/SN/光口校准）。');
+ else if(CORE_LOCKED.has(v.name))text('backupHint','核心 FLD / 定制引导锁定卷（只读备份）。');
+ else if(STOCK_OS_VOLS.has(v.name))text('backupHint','原厂系统/校准 UBI 卷（重建 UBI 前建议备份，日后可按原 vol_id 导回）。');
+ else text('backupHint','UBI 卷逻辑数据备份。');
+}
+function ubiTable(){
+ const wrap=el('ubiTable'),rows=ubiTargets();
+ if(!rows.length){wrap.innerHTML='<div class="sysinfo">未检测到 UBI 卷（请点击「附加 '+esc(ubiPart)+'」挂载 UBI）。</div>';return}
+ let html='<table><tr><th>卷名</th><th style="text-align:right">已用 / 预留</th><th>操作</th></tr>';
+ for(const v of rows){
+  const core=CORE_LOCKED.has(v.name),stockOs=STOCK_OS_VOLS.has(v.name),fac=v.name==='factory';
+  const prot=core||stockOs||fac;
+  const tag=core?'<span class="badge badge-prot">核心锁定</span>'
+   :fac?'<span class="badge badge-ok">板级 Factory</span>'
+   :stockOs?'<span class="badge badge-warn">原厂系统卷</span>'
+   :TEWA_VOLS[v.name]?'<span class="badge badge-info">'+esc(TEWA_VOLS[v.name])+'</span>':'';
+  const sz=bytes(v.size)+(v.reserved&&v.reserved!==v.size?' / '+bytes(v.reserved):'');
+  const lockTip=core?'FLD/定制核心引导卷永久锁定':fac?'请通过「Factory 板级数据」页更新':'原厂系统卷请使用「安全重建 UBI」统一清理';
+  const act=prot
+   ?'<button class="mini" data-locked="1" disabled title="'+lockTip+'">删除</button> <button class="mini" data-locked="1" disabled title="'+lockTip+'">重命名</button>'
+   :'<button class="mini" data-ubi-remove="'+esc(v.name)+'">删除</button> <button class="mini" data-ubi-rename="'+esc(v.name)+'">重命名</button>';
+  html+='<tr><td><span class="vol-name"><code>'+esc(v.name)+'</code>'+tag+'</span></td><td class="num">'+sz+'</td><td class="act">'+act+'</td></tr>';
+ }
+ wrap.innerHTML=html+'</table>';
+ controls();
+}
+function catalog(){
+ const bk=el('backupTarget'),prevBk=bk.value;
+ bk.replaceChildren();
+ targets.forEach((v,i)=>{
+  const opt=document.createElement('option');opt.value=String(i);
+  const label=v.whole?v.name+'（整片 Flash）':v.name;
+  const kind=v.kind==='ubi'?(STOCK_VOLS.has(v.name)?'UBI 原厂保护':'UBI'):'MTD';
+  opt.textContent=label+' · '+kind+' · '+bytes(v.size||(v.reserved||0));
+  bk.appendChild(opt);
+ });
+ if([...bk.options].some(o=>o.value===prevBk))bk.value=prevBk;
+
+ const wr=el('writeTarget'),prevWr=wr.value;
+ wr.replaceChildren();
+ let wrCount=0;
+ targets.forEach((v,i)=>{
+  if(v.kind!=='ubi'||STOCK_VOLS.has(v.name))return;
+  const opt=document.createElement('option');opt.value=String(i);
+  const cap=Math.max(Number(v.reserved)||0,Number(v.size)||0);
+  opt.textContent=v.name+' · UBI · 容量 '+bytes(cap);
+  wr.appendChild(opt);wrCount++;
+ });
+ if(!wrCount){
+  const opt=document.createElement('option');opt.value='';opt.textContent='暂无可写的非保护 UBI 卷';
+  wr.appendChild(opt);
+ }else if([...wr.options].some(o=>o.value===prevWr))wr.value=prevWr;
+
+ hint();ubiTable();
+}
+function setStat(id,valHtml,subText){
+ el(id).innerHTML=valHtml;
+ if(subText!==undefined)text(id+'Sub',subText);
+}
+function renderDevice(d){
+ devInfo=d||{};
+ ubiPart=d.ubi_part||'image';
+ text('ubiAttach','附加 '+ubiPart);
+ const ram=Number(d.ram_bytes??d.ram_size??0);
+ const whole=targets.find(v=>v.whole||v.name==='nand0');
+ const flash=Number(d.flash_bytes??(whole?whole.size:0));
+ const parts=['机型：'+(d.model||'TEWA-1108V')+(d.ports?'（'+d.ports+'）':'')];
+ if(ram||flash)parts.push('RAM / Flash：'+(ram?bytes(ram):'—')+' / '+(flash?bytes(flash):'—'));
+ if(d.ipaddr)parts.push('IP：'+d.ipaddr+(d.netmask?'/'+d.netmask:''));
+ if(d.ethaddr)parts.push('MAC：'+d.ethaddr);
+ text('deviceInfo',parts.join(' · '));
+ text('sideVersion',(d.project_version||d.version||'U-Boot 2026.07')+(d.build_commit?' · '+d.build_commit:''));
+
+ const mode=d.tewa_mode||'none';
+ const bootDef=d.boot_default||'openwrt';
+ const bootOnce=d.boot_once||'';
+ const effectiveMode=mode==='stock-perm'?'stock-direct':bootDef;
+ const needsInit=!d.tewa_env_present||mode==='none';
+ el('initPersistBox').hidden=!needsInit;
+ el('envPersistWarn').hidden=Boolean(d.tewa_env_present);
+
+ const defBadge=effectiveMode==='stock-direct'
+  ?'<span class="badge badge-err">直通原厂</span>'
+  :effectiveMode==='recovery'?'<span class="badge badge-warn">Web 恢复</span>'
+  :effectiveMode==='stock'?'<span class="badge badge-info">原厂</span>'
+  :'<span class="badge badge-ok">OpenWrt</span>';
+ setStat('stBootDefault',defBadge+'<span>'+esc(MODE_LABEL[effectiveMode]||effectiveMode)+'</span>',
+  effectiveMode==='stock-direct'?'tewa_mode=STOK，原厂将跳过定制 U-Boot':'boot_default='+bootDef);
+
+ const onceBadge=bootOnce?'<span class="badge badge-warn">已设定</span>':'<span class="badge badge-info">无</span>';
+ setStat('stBootOnce',onceBadge+'<span>'+esc(ONCE_LABEL[bootOnce]||bootOnce)+'</span>',
+  bootOnce?'下次启动生效后自动清除':'未设置单次覆盖');
+
+ const tmBadge=mode==='custom'?'badge-ok':mode==='stock-once'?'badge-warn':mode==='stock-perm'?'badge-err':'badge-warn';
+ setStat('stTewaMode','<span class="badge '+tmBadge+'">'+esc(mode)+'</span>',TEWA_MODE_LABEL[mode]||mode);
+
+ setStat('stOwrt',d.owrt_present?'<span class="badge badge-ok">已安装</span><span>'+bytes(d.owrt_size)+'</span>':'<span class="badge badge-warn">未安装</span>',
+  d.owrt_present?'位于 '+ubiPart+' / owrt 卷':'可在「固件升级」页刷入');
+
+ setStat('stUboot',d.tewa_uboot_present?'<span class="badge badge-ok">已持久化</span><span>'+bytes(d.tewa_uboot_size)+'</span>':'<span class="badge badge-warn">未持久化</span>',
+  d.tewa_uboot_present?'位于 '+ubiPart+' / tewa_uboot 卷':'可在「更新定制 U-Boot」页写入');
+
+ setStat('stEnv',d.tewa_env_present?'<span class="badge badge-ok">已就绪</span>':'<span class="badge badge-warn">未创建</span>',
+  d.tewa_env_present?'tewa_env / tewa_env_r 冗余双卷':'需先初始化持久化卷');
+
+ const facValid=Boolean(d.factory_valid),facPres=Boolean(d.factory_present);
+ setStat('stFactory',
+  facValid?'<span class="badge badge-ok">已校验</span><span>'+esc(d.factory_mac||'64 KiB')+'</span>'
+  :facPres?'<span class="badge badge-warn">空卷/未导入</span>':'<span class="badge badge-warn">未迁移</span>',
+  facValid?((d.factory_bob_chip||'BOB')+' · '+(d.factory_gpon_sn||'OK')):'请在「Factory 板级数据」迁移导入');
+
+ const stockOk=d.stock_rootfs_present!==false;
+ el('pureOwrtBanner').hidden=stockOk;
+ el('btnBootStockOnce').dataset.locked=stockOk?'0':'1';
+ el('btnBootStockOnce').title=stockOk?'':'原厂 rootfs2 已在 UBI 重建中移除，请先导入原厂备份卷';
+
+ text('factoryStatus',facValid
+  ?'Factory 静态卷校验通过（64 KiB，TEWA1108VFAC v1） · 基准 MAC：'+(d.factory_mac||'—')+' · 光模块：'+(d.factory_bob_chip||'—')
+  :facPres?'已存在空 factory 静态卷，请上传由 tewa_factory_gen.py 生成的 64 KiB factory.bin。'
+  :'尚未创建 factory 静态卷；请先导出 loader / bob / data 生成 64 KiB factory.bin 并写入。');
+ setStat('facMac',facValid&&d.factory_mac?esc(d.factory_mac):'—','0x1000 (mac-base)');
+ setStat('facGpon',facValid&&d.factory_gpon_sn?esc(d.factory_gpon_sn):'—',facValid&&d.factory_board_id?('BoardID: '+d.factory_board_id):'0x1020 / 0x1070');
+ setStat('facBob',facValid&&d.factory_bob_chip?esc(d.factory_bob_chip):'—',facValid&&d.factory_bob_fcsn?('FCSN: '+d.factory_bob_fcsn):'0x1130 / 0x1150');
+ setStat('facBlobs',facValid?(bytes(d.factory_bosa_cal_len||0)+' / '+bytes(d.factory_scratchpad_len||0)):'—','GN2XL95 校准 / Broadcom PSP');
+ el('btnDownloadFactory').dataset.locked=facPres?'0':'1';
+
+ const freeOk=typeof d.ubi_free_bytes==='number';
+ setStat('stUbiFree',freeOk?bytes(d.ubi_free_bytes):'—','MTD 分区：'+ubiPart);
+
+ document.querySelectorAll('#modeGrid .mode-btn').forEach(btn=>{
+  const active=btn.dataset.bootMode===effectiveMode;
+  btn.classList.toggle('selected',active);
+  const b=btn.querySelector('.badge');if(b)b.hidden=!active;
+ });
+ document.querySelectorAll('#bootOnceRow .pill-btn').forEach(btn=>{
+  btn.classList.toggle('selected',btn.dataset.bootOnce===bootOnce);
+ });
+
+ text('fwStatus','owrt 卷状态：'+(d.owrt_present?'已安装（'+bytes(d.owrt_size)+'）':'未安装')+' · '+ubiPart+' UBI 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
+ text('ubootStatus','tewa_uboot 卷状态：'+(d.tewa_uboot_present?'已持久化（'+bytes(d.tewa_uboot_size)+'）':'未持久化')+' · '+ubiPart+' UBI 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
+ text('ubiSummary','UBI 分区：'+ubiPart+' · 当前卷数：'+ubiTargets().length+'（核心锁定 '+ubiTargets().filter(v=>CORE_LOCKED.has(v.name)).length+' 个，原厂系统卷 '+ubiTargets().filter(v=>STOCK_OS_VOLS.has(v.name)).length+' 个） · 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
+ controls();
+}
+/* ── 两步上传确认（先上传 → 确认执行） ── */
+function mountFlow(input,goLabel,opts){
+ opts=opts||{};
+ const host=input.closest('.file').parentElement;
+ const uploadBtn=document.createElement('div');uploadBtn.className='form-actions';
+ const up=document.createElement('button');up.className='button';up.textContent=opts.check?'校验文件':'上传';uploadBtn.append(up);
+ const box=document.createElement('div');box.className='confirm-box';box.hidden=true;
+ const name=document.createElement('b');const size=document.createElement('span');
+ const actions=document.createElement('div');actions.className='form-actions';
+ const go=document.createElement('button');go.className='button '+(opts.primary?'':'button-danger');go.textContent=goLabel;
+ actions.append(go);box.append(name,size,actions);
+ host.append(uploadBtn,box);
+ let pendingId=null;
+ input.addEventListener('change',()=>{pendingId=null;box.hidden=true});
+ up.onclick=()=>run(async()=>{
+  const file=input.files[0];if(!file)throw new Error('请选择文件');
+  if(file.size<=0)throw new Error('文件为空');
+  if(file.size>MAX_UPLOAD)throw new Error('文件大小 '+bytes(file.size)+' 超过上传上限（128 MiB）');
+  if(opts.validate)opts.validate(file);
+  if(!opts.check)pendingId=await uploadFile(input);
+  name.textContent='文件：'+file.name;
+  size.textContent='大小：'+bytes(file.size);
+  box.hidden=false;
+ },{refresh:false});
+ return {go,input,reset:()=>{pendingId=null;box.hidden=true},take:()=>{const id=pendingId;pendingId=null;box.hidden=true;if(!id)throw new Error('请先上传文件');return id}};
+}
+/* ── 后端通信协议 ── */
+async function request(url,options){
+ const r=await fetch(url,{cache:'no-store',...options});
+ let value={};
+ try{value=await r.json()}catch(e){}
+ if(!r.ok){
+  const err=new Error(r.status===409?'设备正在处理其他操作':value.error||'请求失败（HTTP '+r.status+'）');
+  err.status=r.status;
+  throw err;
+ }
+ return value;
+}
+async function refresh(){
+ const [d,s]=await Promise.all([request('/api/device'),request('/api/storage')]);
+ targets=normalizeTargets(s);
+ renderDevice(d);
+ catalog();
+ envGrid().catch(()=>{});
+}
+function status(s){
+ remoteBusy=Boolean(s.busy);
+ text('state',PHASE[s.phase]||s.phase||'—');
+ controls();
+}
+async function waitTask(id,opts){
+ opts=opts||{};
+ let misses=0;
+ for(;;){
+  await new Promise(resolve=>setTimeout(resolve,700));
+  let s;
+  try{s=await request('/api/task');misses=0}catch(e){
+   text('state',rebooting?'设备正在重启或切换系统…':'等待设备响应');
+   if(++misses>=(rebooting?3:30))return {};
+   continue;
+  }
+  if(s.id!==id)throw new Error('设备任务已变化，请刷新页面');
+  status(s);
+  if(s.state==='done'){
+   if(s.output&&s.output.trim())logBlock(s.output.trim());
+   if(s.code)throw new Error(s.output||'操作失败（返回码 '+s.code+'）');
+   if(!opts.silent)logLine('✔ 完成','ok');
+   return s;
+  }
+ }
+}
+async function task(payload,opts){
+ const s=await request('/api/task',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ return waitTask(s.id,opts);
+}
+function transfer(url,body,responseType,progressBase=0,progressTotal=0){
+ return new Promise((resolve,reject)=>{
+  const xhr=new XMLHttpRequest();activeXHR=xhr;controls();
+  const started=performance.now();
+  el('progressBar').style.display='block';
+  el('barText').style.display='block';
+  const setBar=(loaded,total)=>{
+   el('progressBar').style.setProperty('--percent',total?100*loaded/total:0);
+   text('barText',total?Math.floor(100*loaded/total)+'%':'');
+  };
+  setBar(progressBase,progressTotal);
+  xhr.open(body?'POST':'GET',url);xhr.responseType=responseType;
+  const onprogress=e=>{
+   const loaded=progressBase+e.loaded,total=progressTotal||(e.lengthComputable?e.total:0);
+   const seconds=Math.max(.01,(performance.now()-started)/1000);
+   setBar(loaded,total);
+   text('transfer',bytes(loaded)+(total?' / '+bytes(total):'')+' · '+bytes(e.loaded/seconds)+'/s');
+  };
+  (body?xhr.upload:xhr).onprogress=onprogress;
+  xhr.onload=()=>{
+   activeXHR=null;controls();
+   if(xhr.status!==200){reject(new Error(xhr.status===409?'设备正在处理其他操作':'请求失败（HTTP '+xhr.status+'）'));return}
+   resolve(xhr.response);
+  };
+  xhr.onerror=()=>{activeXHR=null;controls();reject(new Error('连接中断，请检查设备状态'))};
+  xhr.onabort=()=>{activeXHR=null;controls();reject(new Error('传输已取消'))};
+  xhr.send(body||null);
+ });
+}
+function endTransfer(){el('progressBar').style.display='none';el('barText').style.display='none';text('barText','');text('transfer','')}
+async function run(fn,opts){
+ opts=opts||{};
+ if(localBusy||remoteBusy)return;
+ localBusy=true;rebooting=false;endTransfer();controls();
+ try{
+  await fn();
+  if(!rebooting){text('state','完成');if(opts.refresh!==false)await refresh()}
+ }catch(e){
+  rebooting=false;text('state','操作失败');logLine('✘ '+e.message,'err');
+ }finally{
+  localBusy=false;endTransfer();
+  if(!rebooting){
+   try{const s=await request('/api/task');remoteBusy=Boolean(s.busy)}catch(e){remoteBusy=true}
+  }else{remoteBusy=true}
+  controls();
+ }
+}
+async function uploadFile(input,url='/api/upload'){
+ const file=input.files[0];if(!file)throw new Error('请选择文件');
+ text('state','上传中');
+ const s=await transfer(url,file,'json');
+ if(!s||s.upload_id==null)throw new Error('上传未返回有效 upload_id');
+ logLine('已上传 '+file.name+'（'+bytes(file.size)+'）');
+ return s.upload_id;
+}
+function consoleLog(line){
+ const log=el('consoleLog');log.textContent+=line;log.scrollTop=log.scrollHeight;
+}
+/* ── 事件绑定 ── */
+document.querySelectorAll('#nav .nav-link').forEach(b=>b.onclick=()=>sec(b.dataset.sec));
+el('cancel').onclick=()=>{if(activeXHR)activeXHR.abort()};
+el('backupTarget').onchange=hint;
+
+/* 双启动与初始化 */
+el('initPersistBtn').onclick=()=>run(async()=>{
+ if(!confirm('将在 '+ubiPart+' UBI 分区空闲空间创建 tewa_mode / tewa_env / tewa_env_r 持久化卷（不修改原厂卷或 loader），确定继续？'))return;
+ logLine('正在初始化持久化卷…');
+ await task({operation:'init-persist-vols'});
+});
+el('btnBootOpenwrt').onclick=()=>run(async()=>{
+ if(!devInfo.owrt_present&&!confirm('当前未检测到 owrt 固件卷，仍要尝试启动 OpenWrt 吗？'))return;
+ rebooting=true;
+ logLine('正在启动 OpenWrt…');
+ await task({operation:'boot-openwrt'});
+ text('state','已发送启动 OpenWrt 指令，本页面即将断开');
+});
+el('btnBootStockOnce').onclick=()=>run(async()=>{
+ if(!confirm('将写入 tewa_mode=ONCE 并立即重启进入原厂系统（下次重启会回到定制 U-Boot），确定继续？'))return;
+ rebooting=true;
+ logLine('正在设置单次原厂启动并重启…');
+ await task({operation:'boot-stock-once'});
+ text('state','正在重启进入原厂系统（单次），本页面即将断开');
+});
+document.querySelectorAll('#modeGrid .mode-btn').forEach(btn=>{
+ btn.onclick=()=>run(async()=>{
+  const mode=btn.dataset.bootMode;
+  if(mode==='stock-direct'&&!confirm('警告：「直通原厂」会写入 tewa_mode=STOK，使原厂引导直接跳过定制 U-Boot！开机按 Reset 键将不再进入本 Web 恢复页面。确定继续？'))return;
+  logLine('设置默认启动模式：'+(MODE_LABEL[mode]||mode));
+  await task({operation:'set-boot-mode',mode});
+ });
+});
+document.querySelectorAll('#bootOnceRow .pill-btn').forEach(btn=>{
+ btn.onclick=()=>run(async()=>{
+  const mode=btn.dataset.bootOnce;
+  logLine(mode?'设置下次单次启动：'+(ONCE_LABEL[mode]||mode):'清除下次单次启动覆盖');
+  await task({operation:'set-boot-once',mode});
+ });
+});
+const bootcmdReset=()=>run(async()=>{
+ logLine('恢复默认 bootcmd=tewa_boot…');
+ await task({operation:'bootcmd-default'});
+});
+el('btnBootcmdDefault').onclick=bootcmdReset;
+el('envBootcmdBtn').onclick=bootcmdReset;
+
+/* 内存启动 */
+const im=mountFlow(el('initramfsFile'),'从内存启动',{primary:true});
+im.go.onclick=()=>run(async()=>{
+ const id=im.take();
+ rebooting=true;
+ logLine('正在从内存启动上传的镜像…');
+ await task({operation:'boot-upload',upload_id:id});
+ text('state','已开始从内存启动，本页面即将断开');
+});
+
+/* 固件升级 (owrt) & 定制 U-Boot (tewa_uboot) */
+const fw=mountFlow(el('firmwareFile'),'写入 owrt 卷');
+fw.go.onclick=()=>run(async()=>{
+ const id=fw.take();
+ logLine('正在写入 owrt 固件卷并校验…');
+ await task({operation:'flash',upload_id:id});
+});
+const ub=mountFlow(el('ubootFile'),'写入 tewa_uboot 卷');
+ub.go.onclick=()=>run(async()=>{
+ const id=ub.take();
+ logLine('正在更新 tewa_uboot 定制引导卷并校验…');
+ await task({operation:'flash-uboot',upload_id:id});
+});
+
+/* UBI 管理 */
+el('ubiRefresh').onclick=()=>run(()=>refresh());
+el('ubiAttach').onclick=()=>run(async()=>{
+ await task({operation:'ubi-attach',partition:ubiPart,name:ubiPart});
+ await refresh();
+},{refresh:false});
+el('ubiDetach').onclick=()=>run(async()=>{
+ if(!confirm('分离 UBI 后卷列表将不可用，确定分离？'))return;
+ await task({operation:'ubi-detach'});
+ await refresh();
+},{refresh:false});
+el('ubiCreate').onclick=()=>run(async()=>{
+ const name=el('ubiName').value.trim();if(!name)throw new Error('请输入卷名');
+ if(STOCK_VOLS.has(name))throw new Error('不能使用原厂保护卷名：'+name);
+ const mb=Math.max(0,Number(el('ubiSize').value)||0);
+ const dyn=el('ubiDynamic').checked;
+ const payload={operation:'ubi-create',name,size:Math.round(mb*1024*1024),dynamic:dyn?1:0};
+ try{await task(payload)}catch(e){
+  if(e.status===400)await task({...payload,dynamic:dyn});
+  else throw e;
+ }
+ el('ubiName').value='';el('ubiSize').value='0';
+ await refresh();
+},{refresh:false});
+el('ubiTable').onclick=ev=>{
+ const b=ev.target.closest('button[data-ubi-remove],button[data-ubi-rename]');
+ if(!b||b.disabled||b.dataset.locked==='1')return;
+ const target=b.dataset.ubiRemove||b.dataset.ubiRename;
+ if(STOCK_VOLS.has(target))return;
+ run(async()=>{
+  if(b.dataset.ubiRemove){
+   if(!confirm('删除 UBI 卷 '+target+'？该卷内数据将永久丢失。'))return;
+   await task({operation:'ubi-remove',name:target});
+  }else{
+   const n=(prompt('请输入新卷名',target)||'').trim();if(!n||n===target)return;
+   if(STOCK_VOLS.has(n))throw new Error('目标卷名属于原厂保护卷，禁止覆盖：'+n);
+   await task({operation:'ubi-rename',name:target,new_name:n});
+  }
+  await refresh();
+ },{refresh:false});
+};
+
+/* 分区与卷备份 + 一键顺序备份 + Factory + 安全重建 UBI + 恢复原厂卷 */
+async function downloadOneTarget(v){
+ logLine('准备备份 '+v.name+'（'+v.kind.toUpperCase()+'）…');
+ const s=await task({operation:'backup',kind:v.kind,partition:v.kind==='ubi'?ubiPart:v.name,target:v.name},{silent:true});
+ if(!s.download_size)throw new Error(v.name+' 没有可备份的数据（卷为空）');
+ text('state','下载 '+v.name);
+ const parts=[],total=s.download_size,segment=4*1024*1024;
+ for(let offset=0;offset<total;offset+=segment){
+  const length=Math.min(segment,total-offset);
+  parts.push(await transfer('/api/download/'+s.download_id+'/'+offset+'/'+length,null,'blob',offset,total));
+ }
+ const blob=new Blob(parts,{type:'application/octet-stream'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+ a.download=v.name+(v.kind==='mtd'?'-main':'')+'.bin';
+ a.click();setTimeout(()=>URL.revokeObjectURL(a.href),15000);
+ logLine('✔ 已保存 '+a.download+'（'+bytes(total)+'）','ok');
+}
+async function downloadBatch(names){
+ let count=0;
+ for(const name of names){
+  const v=targets.find(t=>t.name===name);
+  if(!v){logLine('跳过不存在的目标：'+name);continue}
+  await downloadOneTarget(v);
+  count++;
+  await new Promise(r=>setTimeout(r,350));
+ }
+ if(!count)throw new Error('未找到可下载的目标分区或卷');
+ logLine('✔ 批量备份全部完成（共 '+count+' 个文件）','ok');
+}
+el('backupButton').onclick=()=>run(async()=>{
+ const v=targets[Number(el('backupTarget').value)];if(!v)throw new Error('请选择备份目标');
+ await downloadOneTarget(v);
+});
+el('btnBackupFactorySet').onclick=()=>run(()=>downloadBatch(['loader','bob','data']));
+el('btnBatchFactorySrc').onclick=()=>run(()=>downloadBatch(['loader','bob','data']));
+el('btnBackupStockCore').onclick=()=>run(()=>downloadBatch(['loader','bob','data','rootfs2','frwk2']));
+el('btnDownloadFactory').onclick=()=>run(async()=>{
+ const v=targets.find(t=>t.kind==='ubi'&&t.name==='factory');
+ if(!v)throw new Error('未检测到 factory 卷');
+ await downloadOneTarget(v);
+});
+
+/* Factory 64 KiB 镜像导入 */
+const facFlow=mountFlow(el('factoryFile'),'校验并写入 factory 卷',{primary:true,validate:file=>{
+ if(file.size!==FACTORY_SIZE)throw new Error('Factory 镜像必须严格为 65,536 字节（64 KiB），当前为 '+file.size+' 字节');
+}});
+facFlow.go.onclick=()=>run(async()=>{
+ const id=facFlow.take();
+ logLine('正在校验 TEWA1108VFAC 头与 CRC32 并写入 factory 静态卷…');
+ await task({operation:'flash-factory',upload_id:id});
+});
+
+/* 安全重建 UBI（FLD 防变砖） */
+el('rebuildButton').onclick=()=>run(async()=>{
+ if(!el('rebuildAck').checked)throw new Error('请先勾选“我已将原厂数据备份到本机”确认框');
+ const warnFac=devInfo.factory_valid?'':'\n\n注意：当前尚未检测到有效的 factory 卷！如已备份 loader/bob/data 可继续并在重建后导入 factory.bin。';
+ if(!confirm('确定执行 FLD 防变砖安全重建 UBI？\n\n将永久保留：metadata1/2、bootfs1/2、tewa_uboot/mode/env/env_r、factory。\n将删除以释放 ~222 MiB：apps、rootfs1/2、frwk1/2、bob、data 及旧第三方卷。'+warnFac))return;
+ logLine('正在执行安全重建 UBI（保护 FLD 引导链与 factory 卷）…');
+ await task({operation:'ubi-rebuild'});
+ el('rebuildAck').checked=false;
+});
+
+/* 按原始 vol_id 恢复原厂系统卷 */
+const rstFlow=mountFlow(el('restoreStockFile'),'恢复写入原厂卷',{check:true,validate:file=>{
+ if(file.size<=0)throw new Error('文件为空');
+}});
+el('restoreStockTarget').onchange=()=>rstFlow.reset();
+rstFlow.go.onclick=()=>run(async()=>{
+ const target=el('restoreStockTarget').value;
+ if(!target)throw new Error('请选择原厂卷');
+ const file=rstFlow.input.files[0];if(!file)throw new Error('请选择镜像文件');
+ if(!confirm('确定将 '+file.name+'（'+bytes(file.size)+'）恢复写入原厂卷 '+target+'（按原始 vol_id 创建）？'))return;
+ const id=await uploadFile(rstFlow.input);
+ rstFlow.reset();
+ logLine('正在恢复原厂卷 '+target+'…');
+ await task({operation:'restore-stock-vol',target,upload_id:id});
+});
+const wr=mountFlow(el('partitionFile'),'写入非保护 UBI 卷',{check:true,validate:file=>{
+ const idx=el('writeTarget').value;
+ const v=idx===''?null:targets[Number(idx)];
+ if(!v||v.kind!=='ubi')throw new Error('没有可用的非保护 UBI 目标卷');
+ if(STOCK_VOLS.has(v.name))throw new Error('原厂保护卷禁止写入：'+v.name);
+ const cap=Math.max(Number(v.reserved)||0,Number(v.size)||0);
+ if(cap&&file.size>cap)throw new Error('镜像（'+bytes(file.size)+'）大于卷容量 '+bytes(cap));
+}});
+el('writeTarget').onchange=()=>wr.reset();
+wr.go.onclick=()=>run(async()=>{
+ const idx=el('writeTarget').value;
+ const v=idx===''?null:targets[Number(idx)];
+ if(!v||v.kind!=='ubi'||STOCK_VOLS.has(v.name))throw new Error('请选择合法的非保护 UBI 卷');
+ const file=wr.input.files[0];if(!file)throw new Error('请选择文件');
+ const cap=Math.max(Number(v.reserved)||0,Number(v.size)||0);
+ if(cap&&file.size>cap)throw new Error('镜像（'+bytes(file.size)+'）大于卷容量 '+bytes(cap));
+ if(!confirm('确定向 UBI 卷 '+v.name+' 写入镜像？该卷原有数据将被覆盖。'))return;
+ const id=await uploadFile(wr.input);
+ wr.reset();
+ await task({operation:'write',kind:'ubi',partition:ubiPart,target:v.name,upload_id:id});
+});
+
+/* 环境变量 */
+async function envGrid(){
+ try{envSaved=await request('/api/env')}catch(e){envSaved={}}
+ const grid=el('envGrid');grid.replaceChildren();
+ const keys=Object.keys(envSaved);
+ if(!keys.length){
+  const empty=document.createElement('div');empty.className='sysinfo';empty.textContent='未能读取环境变量。';
+  grid.append(empty);return;
+ }
+ for(const key of keys){
+  const row=document.createElement('div');row.className='env-row';
+  const label=document.createElement('code');label.textContent=key;
+  const input=document.createElement('input');input.className='field-control';input.type='text';
+  input.value=envSaved[key]||'';input.dataset.key=key;input.autocomplete='off';input.spellcheck=false;
+  row.append(label,input);grid.append(row);
+ }
+}
+el('envButton').onclick=()=>run(async()=>{
+ let changed=0;
+ for(const input of el('envGrid').querySelectorAll('input')){
+  const key=input.dataset.key;
+  if((input.value||'')===(envSaved[key]||''))continue;
+  await task({operation:'env-set',key,name:key,value:input.value});changed++;
+ }
+ const name=el('envName').value.trim();
+ if(name){
+  await task({operation:'env-set',key:name,name,value:el('envValue').value});changed++;
+  el('envName').value='';el('envValue').value='';
+ }
+ if(!changed)throw new Error('没有需要保存的修改');
+});
+el('envClear').onclick=()=>run(async()=>{
+ if(!confirm('确定清空所有 U-Boot 环境变量并恢复默认配置？'))return;
+ await task({operation:'env-clear'});
+});
+
+/* 网页终端 */
+el('commandButton').onclick=()=>run(async()=>{
+ const cmd=el('command').value.trim();if(!cmd)throw new Error('请输入命令');
+ if(cmdHistory[cmdHistory.length-1]!==cmd)cmdHistory.push(cmd);
+ cmdHistIdx=cmdHistory.length;
+ const s=await task({operation:'command',command:cmd});
+ consoleLog('> '+cmd+'\n'+((s.output||'').trim()||'(无输出)')+'\n\n');
+ el('command').select();
+});
+el('command').onkeydown=e=>{
+ if(e.key==='Enter'){el('commandButton').click();return}
+ if(e.key==='ArrowUp'&&cmdHistory.length){
+  e.preventDefault();cmdHistIdx=Math.max(0,cmdHistIdx-1);el('command').value=cmdHistory[cmdHistIdx]||'';
+ }else if(e.key==='ArrowDown'&&cmdHistory.length){
+  e.preventDefault();cmdHistIdx=Math.min(cmdHistory.length,cmdHistIdx+1);el('command').value=cmdHistory[cmdHistIdx]||'';
+ }
+};
+el('consoleClear').onclick=()=>{el('consoleLog').textContent=''};
+
+/* 重启 / 返回串口 */
+document.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>run(async()=>{
+ const act=b.dataset.action;
+ if(act==='reset'&&!confirm('确定立即重启设备？'))return;
+ if(act==='exit'&&!confirm('退出 Web 恢复后本页面将失效并返回串口控制台，确定继续？'))return;
+ rebooting=true;
+ await task({operation:act});
+ if(act==='exit')text('state','已返回串口，本页面失效；重新上电或按住 Reset 键可再次进入');
+ else if(act==='reset')text('state','设备正在重启…（开机按住 Reset 键可再次进入 Web 恢复）');
+}));
+
+/* 底部日志面板 */
+el('logToggle').onclick=()=>{
+ const body=el('output');body.hidden=!body.hidden;
+ el('logToggle').textContent=body.hidden?'日志 ▸':'日志 ▾';
+ if(!body.hidden)logScroll(body);
+};
+el('logClear').onclick=()=>{el('output').replaceChildren();el('output').hidden=true;text('logLatest','');el('logToggle').textContent='日志 ▸'};
+
+/* 静态文件框文件名回显 */
+document.querySelectorAll('label.file input[type=file]').forEach(inp=>{
+ inp.addEventListener('change',()=>{
+  const file=inp.files[0];
+  inp.closest('label').querySelector('span').textContent=file?file.name:'未选择文件';
+ });
+});
+
+/* 轮询设备状态 */
+async function monitor(){
+ if(rebooting)return;
+ if(!localBusy){
+  try{status(await request('/api/task'))}
+  catch(e){remoteBusy=true;text('state','等待设备响应');controls()}
+ }
+ setTimeout(monitor,1500);
+}
+controls();
+refresh().then(()=>monitor()).catch(e=>{logLine('✘ '+e.message,'err');monitor()});
+const sbBar=document.querySelector('.statusbar');
+new ResizeObserver(()=>document.documentElement.style.setProperty('--sbh',sbBar.offsetHeight+'px')).observe(sbBar);
+</script>
+</body>
+</html>

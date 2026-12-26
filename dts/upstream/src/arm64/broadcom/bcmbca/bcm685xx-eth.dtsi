@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * TEWA-1108V U-Boot Ethernet DT additions (for dts/upstream/src/arm64/
+ * broadcom/bcmbca/tewa-1108v.dts).
+ *
+ * Include at the end of tewa-1108v.dts:
+ *     #include "tewa-1108v-eth.dtsi"
+ *
+ * Only the U-Boot-private "brcm,bcm6856-tewa-eth" binding is added here; the
+ * OEM "brcm,unimac"/"brcm,enet"/"brcm,bcaphy"/"brcm,mdio5" bindings have no
+ * drivers in U-Boot 2026.07 and are intentionally NOT copied (see REPORT.md).
+ */
+
+/ {
+	bcm685xx_eth: ethernet@82da0000 {
+		compatible = "brcm,bcm685xx-eth";
+
+		/*
+		 * Register windows (physical addresses are 2-cell on BCM6856):
+		 *   xrdp       0x82d00000..0x82dfffff  XRDP/switch/SBPM/UNIMAC/EGPHY
+		 *   bbh        0x82c00000..0x82c7ffff  BBH/RNR core0..2 (Normal-NC; vendor TX BBH +0x50, RX ring +0x800)
+		 *   sbpm-buf   0x82600000..0x827fffff  SBPM packet SRAM (Normal-NC)
+		 *   unimac     0x82da0000 + port*0x1000 (conf), len 0x6000
+		 *   unimac-mib 0x82da8000 len 0x1800 (stride 0x400)
+		 *   unimac-top 0x82daa000 len 0x1800 (stride 0x400)
+		 *   egphy      0x82db2200 len 0x10
+		 *   sgmii      0x82db2280 len 0x14 (WAN only, optional)
+		 *   mdio5      0xff802060 len 0x10, aux 0xff85a068 len 0x4
+		 */
+		reg = <0x0 0x82d00000 0x0 0x100000>,
+		      <0x0 0x82c00000 0x0 0x80000>,
+		      <0x0 0x82600000 0x0 0x200000>,
+		      <0x0 0x82da0000 0x0 0x6000>,
+		      <0x0 0x82da8000 0x0 0x1800>,
+		      <0x0 0x82daa000 0x0 0x1800>,
+		      <0x0 0x82db2200 0x0 0x10>,
+		      <0x0 0x82db2280 0x0 0x14>,
+		      <0x0 0xff802060 0x0 0x10>,
+		      <0x0 0xff85a068 0x0 0x4>;
+		reg-names = "xrdp", "bbh", "sbpm-buf",
+			    "unimac", "unimac-mib", "unimac-top",
+			    "egphy", "sgmii", "mdio5", "mdio5-aux";
+
+		/*
+		 * Vendor active LAN port: port0 = UNIMAC:0x0 + internal EGPHY
+		 * at MDIO address 1 (vendor label "eth3"), gmii-direct.
+		 * Alternatives once verified on hardware:
+		 *   port1 -> EGPHY mdio 2 (vendor "eth2")
+		 *   port2 -> EGPHY mdio 3 (vendor "eth1")
+		 * Change both brcm,port and phy-handle together.
+		 */
+		brcm,port = <0>;
+		phy-mode = "gmii";
+		phy-handle = <&bcm685xx_egphy1>;
+		status = "okay";
+	};
+
+	/*
+	 * PHY description container only (no U-Boot driver binds this node;
+	 * the driver creates its own mii_dev and only reads the phandle's reg).
+	 */
+	bcm685xx_mdio: mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		bcm685xx_egphy1: ethernet-phy@1 {
+			reg = <1>;
+		};
+	};
+};
+
+&{/aliases} {
+	ethernet0 = &bcm685xx_eth;
+};

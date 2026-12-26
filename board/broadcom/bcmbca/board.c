@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * (C) Copyright 2022 Broadcom Ltd.
+ */
+
+#include <fdtdec.h>
+#include <init.h>
+#include <stdio.h>
+#include <asm/io.h>
+#include <linux/bitops.h>
+#include <linux/delay.h>
+#include <linux/kernel.h>
+
+#ifdef CONFIG_BCM6856
+#include "bcm685xx_recovery.h"
+
+void bcm6856_set_pinmux(unsigned int pin, unsigned int func)
+{
+	writel(0, (void __iomem *)BCM6856_PINMUX_TEST);
+	writel((pin & 0xfffU) | ((func & 0xfU) << 12),
+	       (void __iomem *)BCM6856_PINMUX_DATA);
+	writel(BCM6856_PINMUX_LOAD_CMD, (void __iomem *)BCM6856_PINMUX_CTRL);
+	(void)readl((void __iomem *)BCM6856_PINMUX_CTRL);
+}
+
+static void bcm6856_gpio_init_output(unsigned int pin, bool high)
+{
+	unsigned int bank = pin / 32;
+	u32 bit = BIT(pin % 32);
+
+	if (high)
+		setbits_32((void __iomem *)BCM6856_GPIO_DATA(bank), bit);
+	else
+		clrbits_32((void __iomem *)BCM6856_GPIO_DATA(bank), bit);
+	setbits_32((void __iomem *)BCM6856_GPIO_DIR(bank), bit);
+}
+
+static void bcm6856_gpio_init_input(unsigned int pin)
+{
+	unsigned int bank = pin / 32;
+	u32 bit = BIT(pin % 32);
+
+	clrbits_32((void __iomem *)BCM6856_GPIO_DIR(bank), bit);
+}
+#endif
+
+int board_init(void)
+{
+#ifdef CONFIG_BCM6856
+	static const unsigned int tewa_gpio_pins[] = {
+		TEWA_GPIO_LED_VOIP1,
+		TEWA_GPIO_LED_LOS,
+		TEWA_GPIO_LED_LAN5,
+		TEWA_GPIO_LED_WAN,
+		TEWA_GPIO_LED_POWER,
+		TEWA_GPIO_LED_PON,
+		TEWA_GPIO_YT8821_RST,
+		TEWA_GPIO_BTN_RESET,
+	};
+	int i;
+
+	/* External MDIO5 bus for YT8821C 2.5G PHY (MDC=60, MDIO=61, func 3). */
+	bcm6856_set_pinmux(TEWA_PIN_MDIO5_MDC, BCM6856_PINMUX_MDIO5_FUNC);
+	bcm6856_set_pinmux(TEWA_PIN_MDIO5_MDIO, BCM6856_PINMUX_MDIO5_FUNC);
+
+	for (i = 0; i < ARRAY_SIZE(tewa_gpio_pins); i++)
+		bcm6856_set_pinmux(tewa_gpio_pins[i], BCM6856_PINMUX_GPIO_FUNC);
+
+	/* Front-panel LEDs are active LOW: Power ON (0), others OFF (1). */
+	bcm6856_gpio_init_output(TEWA_GPIO_LED_POWER, false);
+	bcm6856_gpio_init_output(TEWA_GPIO_LED_PON, true);
+	bcm6856_gpio_init_output(TEWA_GPIO_LED_LOS, true);
+	bcm6856_gpio_init_output(TEWA_GPIO_LED_WAN, true);
+	bcm6856_gpio_init_output(TEWA_GPIO_LED_LAN5, true);
+	bcm6856_gpio_init_output(TEWA_GPIO_LED_VOIP1, true);
+
+	/* Reset button (GPIO 82) is an active-LOW input; allow pad settle. */
+	bcm6856_gpio_init_input(TEWA_GPIO_BTN_RESET);
+	udelay(50);
+	tewa_reset_button_poll();
+
+	/* Quick 1-pass marquee sweep while continuously sampling Reset button. */
+	tewa_led_boot_sweep();
+#endif
+	return 0;
+}
+
+int dram_init(void)
+{
+	if (fdtdec_setup_mem_size_base() != 0)
+		puts("fdtdec_setup_mem_size_base() has failed\n");
+
+	return 0;
+}
+
+int dram_init_banksize(void)
+{
+	fdtdec_setup_memory_banksize();
+	return 0;
+}
+
+int print_cpuinfo(void)
+{
+	return 0;
+}
+
+__weak void reset_cpu(void)
+{
+}
