@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: GPL-2.0+ -->
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
 # bcm685xx-uboot — U-Boot 2026.07 for Broadcom BCM685xx
 
 Custom second-stage U-Boot 2026.07 tree for **Broadcom BCM685xx** (`BCM68560_B1` /
@@ -35,4 +35,4 @@ Output binary: `build/u-boot.bin`.
 
 ## License
 
-Licensed under the **GNU General Public License v2.0** (`GPL-2.0-only` / `GPL-2.0-or-later`). See [LICENSE](LICENSE) and [COPYING](COPYING).
+Licensed under the **GNU General Public License v2.0 or later** (`GPL-2.0-or-later`). See [LICENSE](LICENSE) and [COPYING](COPYING).
