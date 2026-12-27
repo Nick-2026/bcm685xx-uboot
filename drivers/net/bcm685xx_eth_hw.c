@@ -73,8 +73,12 @@ __weak bool tewa_reset_button_poll(void)
 #define TEWA_SGMII_STAT_LOCK	BIT(5)
 #define TEWA_SGMII_MDIO_ADDR	6U
 #define TEWA_YT8821_MDIO_ADDR	7U
+#define TEWA_EXT_PHY_MDIO_ADDR	TEWA_YT8821_MDIO_ADDR
 #define TEWA_YT8821_OUI1	0x4f51U
 #define TEWA_YT8821_OUI2	0xea19U
+#define TEWA_RTL8221B_OUI1	0x001cU
+#define TEWA_RTL8221B_OUI2_MASK	0xfff0U
+#define TEWA_RTL8221B_OUI2_BASE	0xc840U
 #define TEWA_YT8821_RST_GPIO	23U
 #define TEWA_GPIO_BASE		0xff800500UL
 #define TEWA_GPIO_DIR(b)	(TEWA_GPIO_BASE + 0x00UL + 4UL * (b))
@@ -106,9 +110,15 @@ static u8 tewa_rx_stage[TEWA_XRDP_RX_BUF_SIZE] __attribute__((aligned(64)));
 static u32 tewa_tx_seq[TEWA_MAX_PORTS];
 static u8 tewa_rx_idx;
 
+enum tewa_ext_phy_type {
+	TEWA_EXT_PHY_NONE = 0,
+	TEWA_EXT_PHY_YT8821C,
+	TEWA_EXT_PHY_RTL8221B,
+};
+
 static bool tewa_wan_inited;
 static bool tewa_sgmii_ready;
-static bool tewa_yt8821_present;
+static enum tewa_ext_phy_type tewa_ext_phy_type;
 static int tewa_last_sgmii_speed;
 static u32 tewa_port_link_mask;
 static u8 tewa_port_link[TEWA_MAX_PORTS];
@@ -124,11 +134,27 @@ static bool tewa_port_is_valid(u32 port)
 	return port <= 2U || port == TEWA_PORT_2P5G;
 }
 
+const char *tewa_hw_ext_phy_name(void)
+{
+	switch (tewa_ext_phy_type) {
+	case TEWA_EXT_PHY_YT8821C:
+		return "YT8821C";
+	case TEWA_EXT_PHY_RTL8221B:
+		return "RTL8221B";
+	default:
+		return "2.5G PHY";
+	}
+}
+
 static const char *tewa_port_label(u32 port)
 {
 	switch (port) {
 	case 5:
-		return "eth0 2.5G YT8821C";
+		if (tewa_ext_phy_type == TEWA_EXT_PHY_RTL8221B)
+			return "eth0 2.5G RTL8221B";
+		if (tewa_ext_phy_type == TEWA_EXT_PHY_YT8821C)
+			return "eth0 2.5G YT8821C";
+		return "eth0 2.5G";
 	case 2:
 		return "eth1 1G EGPHY3";
 	case 1:
@@ -356,16 +382,21 @@ static int tewa_xrdp_replay_log(void)
 	return -EINVAL;
 }
 
-static void tewa_mdio_cfg(u32 phy)
+static void tewa_mdio_cfg_mode(u32 phy, bool c22)
 {
 	u32 v = REG32(TEWA_MDIO_CFG);
-	u32 lo = (v & 0xd00eU) | 1U | 0x20c0U;
+	u32 lo = (v & 0xd00eU) | (c22 ? 1U : 0U) | 0x20c0U;
 
-	/* Verified on TEWA-1108V: MdioMasterSelect=0 serves EGPHY 1..3, SGMII 6, and YT8821C 7. */
+	/* Verified on TEWA-1108V: MdioMasterSelect=0 serves EGPHY 1..3, SGMII 6, and 2.5G PHY 7. */
 	(void)phy;
 	REG32(TEWA_MDIO_MASTER) = 0;
 	(void)REG32(TEWA_MDIO_MASTER);
 	REG32(TEWA_MDIO_CFG) = (v & 0xffff0000U) | lo;
+}
+
+static void tewa_mdio_cfg(u32 phy)
+{
+	tewa_mdio_cfg_mode(phy, true);
 }
 
 static int tewa_mdio_wait(bool check_read_fail)
@@ -403,6 +434,42 @@ static int tewa_mdio_rd(u32 phy, u32 reg, u16 *val)
 
 	tewa_mdio_cfg(phy);
 	REG32(TEWA_MDIO_CMD) = (cmd << 16);
+	ret = tewa_mdio_wait(true);
+	if (ret)
+		return ret;
+	*val = REG32(TEWA_MDIO_CMD) & 0xffff;
+	return 0;
+}
+
+static int tewa_mdio_c45_wr(u32 phy, u32 devad, u16 reg, u16 val)
+{
+	u32 addr_cmd = 0x2000U | (devad & 0x1f) | ((phy & 0x1f) << 5);
+	u32 wr_cmd = 0x2400U | (devad & 0x1f) | ((phy & 0x1f) << 5);
+	int ret;
+
+	tewa_mdio_cfg_mode(phy, false);
+	REG32(TEWA_MDIO_CMD) = (addr_cmd << 16) | reg;
+	ret = tewa_mdio_wait(false);
+	if (ret)
+		return ret;
+
+	REG32(TEWA_MDIO_CMD) = (wr_cmd << 16) | val;
+	return tewa_mdio_wait(false);
+}
+
+static int tewa_mdio_c45_rd(u32 phy, u32 devad, u16 reg, u16 *val)
+{
+	u32 addr_cmd = 0x2000U | (devad & 0x1f) | ((phy & 0x1f) << 5);
+	u32 rd_cmd = 0x2c00U | (devad & 0x1f) | ((phy & 0x1f) << 5);
+	int ret;
+
+	tewa_mdio_cfg_mode(phy, false);
+	REG32(TEWA_MDIO_CMD) = (addr_cmd << 16) | reg;
+	ret = tewa_mdio_wait(false);
+	if (ret)
+		return ret;
+
+	REG32(TEWA_MDIO_CMD) = (rd_cmd << 16);
 	ret = tewa_mdio_wait(true);
 	if (ret)
 		return ret;
@@ -684,7 +751,7 @@ static int tewa_yt8821_ext_wr(u16 reg, u16 val)
 	return tewa_mdio_wr(TEWA_YT8821_MDIO_ADDR, 0x1f, val);
 }
 
-static int tewa_yt8821_init(void)
+static int tewa_yt8821_configure(u16 id1, u16 id2)
 {
 	static const u16 utp_afe[][2] = {
 		{ 0x034eU, 0x8008U },
@@ -695,35 +762,10 @@ static int tewa_yt8821_init(void)
 		{ 0x0340U, 0x3022U },
 		{ 0xa001U, 0x0000U },	/* AUTO_BX2500_SGMII */
 	};
-	u32 bit = BIT(TEWA_YT8821_RST_GPIO);
-	u16 id1 = 0, id2 = 0, v = 0;
+	u16 v = 0;
 	int i, ret;
 
-	tewa_pinmux_set(60U, 3U);	/* MDIO5 MDC */
-	tewa_pinmux_set(61U, 3U);	/* MDIO5 MDIO */
-	tewa_pinmux_set(TEWA_YT8821_RST_GPIO, 4U);
-
-	/* Check if YT8821C already responds; if not, hardware reset via GPIO 23. */
-	if (tewa_mdio_rd(TEWA_YT8821_MDIO_ADDR, 2, &id1) ||
-	    tewa_mdio_rd(TEWA_YT8821_MDIO_ADDR, 3, &id2) ||
-	    id1 != TEWA_YT8821_OUI1) {
-		REG32(TEWA_GPIO_DATA(0)) &= ~bit;
-		REG32(TEWA_GPIO_DIR(0)) |= bit;
-		tewa_mdelay_poll_led(100);
-		REG32(TEWA_GPIO_DATA(0)) |= bit;
-		tewa_mdelay_poll_led(50);
-
-		if (tewa_mdio_rd(TEWA_YT8821_MDIO_ADDR, 2, &id1) ||
-		    tewa_mdio_rd(TEWA_YT8821_MDIO_ADDR, 3, &id2) ||
-		    id1 != TEWA_YT8821_OUI1) {
-			printf("TEWA YT8821C: not detected on MDIO 7 (id=%04x:%04x)\n",
-			       id1, id2);
-			tewa_yt8821_present = false;
-			return -ENODEV;
-		}
-	}
-
-	tewa_yt8821_present = true;
+	tewa_ext_phy_type = TEWA_EXT_PHY_YT8821C;
 
 	/* Disable broadcast MDIO address 0 (ext 0xa005 bit 6). */
 	if (!tewa_yt8821_ext_rd(0xa005U, &v))
@@ -764,12 +806,133 @@ static int tewa_yt8821_init(void)
 	return 0;
 }
 
+static int tewa_rtl8221b_configure(u16 id1, u16 id2)
+{
+	u16 v = 0;
+	int i, ret;
+
+	tewa_ext_phy_type = TEWA_EXT_PHY_RTL8221B;
+
+	/*
+	 * Stock TEWA-1108V RTL8221B SerDes setup:
+	 *   - MMD30:0x75f3 bit 0 = 0
+	 *   - MMD30:0x697a[5:0] = 0 (2500BASE-X / SGMII auto-switching)
+	 *   - MMD30:0x6a04/0x6f10/0x6f11 tuning
+	 *   - Disable SerDes in-band AN (0x7588=0x0002, 0x7589=0x71d0, 0x7587=0x0003)
+	 */
+	if (!tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x75f3U, &v))
+		(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x75f3U,
+				       v & ~BIT(0));
+	if (!tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x697aU, &v))
+		(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x697aU,
+				       v & ~0x003fU);
+	(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x6a04U, 0x0503U);
+	(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x6f10U, 0xd455U);
+	(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x6f11U, 0x8020U);
+
+	ret = tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x7588U, 0x0002U);
+	if (!ret)
+		ret = tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x7589U,
+				       0x71d0U);
+	if (!ret)
+		ret = tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 30, 0x7587U,
+				       0x0003U);
+	if (!ret) {
+		for (i = 0; i < 100; i++) {
+			if (tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 30,
+					     0x7587U, &v) || !(v & BIT(0)))
+				break;
+			udelay(1000);
+		}
+	}
+
+	/* Disable broadcast MDIO address 0 (MMD31:0xa430 bit 13). */
+	if (!tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 31, 0xa430U, &v))
+		(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 31, 0xa430U,
+				       v & ~BIT(13));
+
+	/* Ensure copper PMA power-up and AN enabled. */
+	if (!tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 1, 0x0000U, &v) &&
+	    (v & BIT(11)))
+		(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 1, 0x0000U,
+				       v & ~BIT(11));
+	if (!tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 7, 0x0000U, &v) &&
+	    !(v & BIT(12)))
+		(void)tewa_mdio_c45_wr(TEWA_EXT_PHY_MDIO_ADDR, 7, 0x0000U,
+				       v | BIT(12) | BIT(9));
+
+	printf("TEWA RTL8221B: 2.5G PHY ready on MDIO 7 (id=%04x:%04x)\n",
+	       id1, id2);
+	return 0;
+}
+
+static bool tewa_ext_phy_probe(u16 *id1_out, u16 *id2_out,
+			       enum tewa_ext_phy_type *type_out)
+{
+	u16 id1 = 0, id2 = 0;
+
+	/* 1. Clause 22 probe: Motorcomm YT8821C */
+	if (!tewa_mdio_rd(TEWA_EXT_PHY_MDIO_ADDR, 2, &id1) &&
+	    !tewa_mdio_rd(TEWA_EXT_PHY_MDIO_ADDR, 3, &id2) &&
+	    id1 == TEWA_YT8821_OUI1) {
+		*id1_out = id1;
+		*id2_out = id2;
+		*type_out = TEWA_EXT_PHY_YT8821C;
+		return true;
+	}
+
+	/* 2. Clause 45 PMAPMD probe: Realtek RTL8221B */
+	if (!tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 1, 2, &id1) &&
+	    !tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 1, 3, &id2) &&
+	    id1 == TEWA_RTL8221B_OUI1 &&
+	    (id2 & TEWA_RTL8221B_OUI2_MASK) == TEWA_RTL8221B_OUI2_BASE) {
+		*id1_out = id1;
+		*id2_out = id2;
+		*type_out = TEWA_EXT_PHY_RTL8221B;
+		return true;
+	}
+
+	*id1_out = id1;
+	*id2_out = id2;
+	*type_out = TEWA_EXT_PHY_NONE;
+	return false;
+}
+
+static int tewa_ext_phy_init(void)
+{
+	u32 bit = BIT(TEWA_YT8821_RST_GPIO);
+	u16 id1 = 0, id2 = 0;
+	enum tewa_ext_phy_type detected = TEWA_EXT_PHY_NONE;
+
+	tewa_pinmux_set(60U, 3U);	/* MDIO5 MDC */
+	tewa_pinmux_set(61U, 3U);	/* MDIO5 MDIO */
+	tewa_pinmux_set(TEWA_YT8821_RST_GPIO, 4U);
+
+	/* Probe first; if unresponsive, pulse GPIO 23 reset (100 ms low / 200 ms high). */
+	if (!tewa_ext_phy_probe(&id1, &id2, &detected)) {
+		REG32(TEWA_GPIO_DATA(0)) &= ~bit;
+		REG32(TEWA_GPIO_DIR(0)) |= bit;
+		tewa_mdelay_poll_led(100);
+		REG32(TEWA_GPIO_DATA(0)) |= bit;
+		tewa_mdelay_poll_led(200);
+
+		if (!tewa_ext_phy_probe(&id1, &id2, &detected)) {
+			printf("TEWA 2.5G PHY: not detected on MDIO 7 (id=%04x:%04x)\n",
+			       id1, id2);
+			tewa_ext_phy_type = TEWA_EXT_PHY_NONE;
+			return -ENODEV;
+		}
+	}
+
+	if (detected == TEWA_EXT_PHY_RTL8221B)
+		return tewa_rtl8221b_configure(id1, id2);
+	return tewa_yt8821_configure(id1, id2);
+}
+
 static int tewa_yt8821_read_link(int *speed_out, int *duplex_out)
 {
 	u16 ssr = 0;
 
-	if (!tewa_yt8821_present)
-		return 0;
 	if (tewa_yt8821_ext_wr(0xa000U, 0x0000U))
 		return 0;
 	if (tewa_mdio_rd(TEWA_YT8821_MDIO_ADDR, 0x11, &ssr))
@@ -793,6 +956,51 @@ static int tewa_yt8821_read_link(int *speed_out, int *duplex_out)
 		break;
 	}
 	return 1;
+}
+
+static int tewa_rtl8221b_read_link(int *speed_out, int *duplex_out)
+{
+	u16 stat1 = 0, physr = 0;
+
+	/* Read PMAPMD STAT1 twice to clear latched link-down bit. */
+	if (tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 1, 0x0001U, &stat1))
+		return 0;
+	if (tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 1, 0x0001U, &stat1))
+		return 0;
+	if (!(stat1 & BIT(2)))
+		return 0;
+
+	if (tewa_mdio_c45_rd(TEWA_EXT_PHY_MDIO_ADDR, 31, 0xa434U, &physr)) {
+		*speed_out = 1000;
+		*duplex_out = DUPLEX_FULL;
+		return 1;
+	}
+
+	*duplex_out = (physr & BIT(3)) ? DUPLEX_FULL : DUPLEX_HALF;
+	switch (physr & 0x0630U) {
+	case 0x0210U:
+		*speed_out = 2500;
+		break;
+	case 0x0020U:
+		*speed_out = 1000;
+		break;
+	case 0x0010U:
+		*speed_out = 100;
+		break;
+	default:
+		*speed_out = 10;
+		break;
+	}
+	return 1;
+}
+
+static int tewa_ext_phy_read_link(int *speed_out, int *duplex_out)
+{
+	if (tewa_ext_phy_type == TEWA_EXT_PHY_YT8821C)
+		return tewa_yt8821_read_link(speed_out, duplex_out);
+	if (tewa_ext_phy_type == TEWA_EXT_PHY_RTL8221B)
+		return tewa_rtl8221b_read_link(speed_out, duplex_out);
+	return 0;
 }
 
 static int tewa_egphy_read_link(u32 phy, int *speed_out, int *duplex_out)
@@ -949,7 +1157,7 @@ static void tewa_hw_poll_links(struct tewa_hw *hw, bool force)
 		int up;
 
 		if (port == TEWA_PORT_2P5G)
-			up = tewa_yt8821_read_link(&speed, &duplex);
+			up = tewa_ext_phy_read_link(&speed, &duplex);
 		else
 			up = tewa_egphy_read_link(port + 1U, &speed, &duplex);
 
@@ -1205,7 +1413,7 @@ int tewa_hw_init(struct tewa_hw *hw)
 	tewa_rx_idx = 0;
 	tewa_wan_inited = false;
 	tewa_sgmii_ready = false;
-	tewa_yt8821_present = false;
+	tewa_ext_phy_type = TEWA_EXT_PHY_NONE;
 	tewa_last_sgmii_speed = 0;
 
 	tewa_reset_button_poll();
@@ -1260,10 +1468,10 @@ int tewa_hw_start(struct tewa_hw *hw)
 		tewa_tx_seq[i] = REG8(TEWA_BBH_TX_SEQ + i);
 	tewa_rx_ring_flush();
 
-	/* Bring up 2.5G SGMIIPLUS2 (MDIO 6) + Motorcomm YT8821C (MDIO 7) once. */
+	/* Bring up 2.5G SGMIIPLUS2 (MDIO 6) + external 2.5G PHY (YT8821C/RTL8221B, MDIO 7) once. */
 	if (!tewa_wan_inited) {
 		(void)tewa_sgmii_init();
-		(void)tewa_yt8821_init();
+		(void)tewa_ext_phy_init();
 		tewa_wan_inited = true;
 	}
 

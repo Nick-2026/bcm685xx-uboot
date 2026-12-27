@@ -148,8 +148,16 @@ static void tewa_http_info(struct http_json *json)
 	json_string(json, "TEWA-1108V U-Boot 2026.07");
 	json_printf(json, ",\"build_commit\":");
 	json_string(json, version_string);
-	json_printf(json, ",\"ports\":");
-	json_string(json, "1\xc3\x97" "2.5G YT8821C + 3\xc3\x97GE EGPHY (XRDP)");
+	{
+		extern const char *tewa_hw_ext_phy_name(void);
+		char ports_buf[80];
+
+		snprintf(ports_buf, sizeof(ports_buf),
+			 "1\xc3\x97" "2.5G %s + 3\xc3\x97GE EGPHY (XRDP)",
+			 tewa_hw_ext_phy_name());
+		json_printf(json, ",\"ports\":");
+		json_string(json, ports_buf);
+	}
 	json_printf(json, ",\"ubi_part\":");
 	json_string(json, TEWA_UBI_PART);
 	json_printf(json, ",\"ubi_free_bytes\":%llu",
