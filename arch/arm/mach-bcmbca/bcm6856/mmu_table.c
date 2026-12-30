@@ -13,11 +13,22 @@
 
 static struct mm_region bcm96856_mem_map[] = {
 		{
+				/*
+				 * Low DDR3 RAM window (sized dynamically by
+				 * dram_init() from MEMC_GLB_GCFG: 128 MiB .. 2 GiB).
+				 */
 				.virt = 0x00000000UL,
 				.phys = 0x00000000UL,
 				.size = 1UL * SZ_1G,
 				.attrs = PTE_BLOCK_MEMTYPE(MT_NORMAL) |
 						PTE_BLOCK_INNER_SHARE
+		},
+		{
+				/* MEMC (DDR controller) registers (0x80180010 = MEMC_GLB_GCFG) */
+				.virt = 0x80180000UL,
+				.phys = 0x80180000UL,
+				.size = 0x100000UL,
+				.attrs = REG_ATTRS_DEV
 		},
 		{
 				/* XRDP/QM/UBUS auxiliary register windows */
