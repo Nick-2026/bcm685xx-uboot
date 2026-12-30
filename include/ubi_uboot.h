@@ -58,6 +58,9 @@ extern int ubi_volume_remove(const char *volume);
 extern int ubi_volume_rename(const char *oldname, const char *newname);
 extern int ubi_volume_get_size(const char *volume, size_t *used_bytes,
 			       size_t *reserved_bytes);
+extern int ubi_volume_begin_write(char *volume, void *buf, size_t size,
+				  size_t full_size);
+extern int ubi_volume_continue_write(char *volume, void *buf, size_t size);
 extern int ubi_volume_write(char *volume, void *buf, loff_t offset, size_t size);
 extern int ubi_volume_read(char *volume, char *buf, loff_t offset, size_t size);
 int ubi_volume_read_quiet(char *volume, char *buf, loff_t offset, size_t size);

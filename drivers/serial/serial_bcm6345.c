@@ -85,6 +85,7 @@
 struct bcm6345_serial_priv {
 	void __iomem *base;
 	ulong uartclk;
+	int rx_char;
 };
 
 /* enable rx & tx operation on uart */
@@ -173,21 +174,50 @@ static int bcm6345_serial_init(void __iomem *base, ulong clk, u32 baudrate)
 	return 0;
 }
 
+static int bcm6345_serial_fetch_rx(struct bcm6345_serial_priv *priv)
+{
+	int tries;
+
+	if (priv->rx_char >= 0)
+		return priv->rx_char;
+
+	for (tries = 0; tries < 32; tries++) {
+		u32 ir = readl(priv->base + UART_IR_REG);
+		u32 ch;
+
+		if (ir & UART_IR_STAT(UART_IR_RXOVER))
+			setbits_32(priv->base + UART_CTL_REG,
+				   UART_CTL_RSTRXFIFO_MASK);
+		if (!(ir & UART_IR_STAT(UART_IR_RXNOTEMPTY)))
+			return -EAGAIN;
+
+		ch = readl(priv->base + UART_FIFO_REG);
+		if (ch & UART_FIFO_ANYERR_MASK)
+			continue;
+
+		priv->rx_char = ch & UART_FIFO_VALID_MASK;
+		return priv->rx_char;
+	}
+
+	return -EAGAIN;
+}
+
 static int bcm6345_serial_pending(struct udevice *dev, bool input)
 {
 	struct bcm6345_serial_priv *priv = dev_get_priv(dev);
-	u32 val = readl(priv->base + UART_IR_REG);
 
 	if (input)
-		return !!(val & UART_IR_STAT(UART_IR_RXNOTEMPTY));
+		return bcm6345_serial_fetch_rx(priv) >= 0;
 	else
-		return !(val & UART_IR_STAT(UART_IR_TXEMPTY));
+		return !(readl(priv->base + UART_IR_REG) &
+			 UART_IR_STAT(UART_IR_TXEMPTY));
 }
 
 static int bcm6345_serial_setbrg(struct udevice *dev, int baudrate)
 {
 	struct bcm6345_serial_priv *priv = dev_get_priv(dev);
 
+	priv->rx_char = -1;
 	return bcm6345_serial_init(priv->base, priv->uartclk, baudrate);
 }
 
@@ -208,19 +238,14 @@ static int bcm6345_serial_putc(struct udevice *dev, const char ch)
 static int bcm6345_serial_getc(struct udevice *dev)
 {
 	struct bcm6345_serial_priv *priv = dev_get_priv(dev);
-	u32 val;
+	int ch;
 
-	val = readl(priv->base + UART_IR_REG);
-	if (val & UART_IR_STAT(UART_IR_RXOVER))
-		setbits_32(priv->base + UART_CTL_REG, UART_CTL_RSTRXFIFO_MASK);
-	if (!(val & UART_IR_STAT(UART_IR_RXNOTEMPTY)))
-		return -EAGAIN;
+	ch = bcm6345_serial_fetch_rx(priv);
+	if (ch < 0)
+		return ch;
 
-	val = readl(priv->base + UART_FIFO_REG);
-	if (val & UART_FIFO_ANYERR_MASK)
-		return -EAGAIN;
-
-	return val & UART_FIFO_VALID_MASK;
+	priv->rx_char = -1;
+	return ch;
 }
 
 static int bcm6345_serial_probe(struct udevice *dev)
@@ -228,6 +253,8 @@ static int bcm6345_serial_probe(struct udevice *dev)
 	struct bcm6345_serial_priv *priv = dev_get_priv(dev);
 	struct clk clk;
 	int ret;
+
+	priv->rx_char = -1;
 
 	/* get address */
 	priv->base = dev_remap_addr(dev);

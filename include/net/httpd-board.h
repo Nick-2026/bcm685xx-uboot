@@ -29,6 +29,14 @@ struct httpd_board_ops {
 
 	/* Flash naming this product uses; the service defaults when unset. */
 	const char *ubi_partition;
+	/* Persistent UBI env volume name, default boot command, and /api/env keys. */
+	const char *env_vol_name;
+	const char *boot_cmd;
+	const char *const *env_keys;
+
+	/* Storage write protection predicates (NULL falls back to safe defaults). */
+	bool (*mtd_protected)(const char *name);
+	bool (*ubi_protected)(const char *name);
 
 	/* Extra fields appended to /api/info and to the job status payload. */
 	void (*info)(struct http_json *json);

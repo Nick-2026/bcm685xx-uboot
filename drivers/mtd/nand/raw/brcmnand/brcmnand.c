@@ -29,6 +29,7 @@
 #include <linux/mtd/rawnand.h>
 #include <asm/processor.h>
 #include <dm.h>
+#include <watchdog.h>
 
 #include "brcmnand.h"
 #include "brcmnand_compat.h"
@@ -1054,11 +1055,13 @@ static int bcmnand_ctrl_poll_status(struct brcmnand_controller *ctrl,
 
 	base = get_timer(0);
 	limit = CONFIG_SYS_HZ * timeout_ms / 1000;
+	schedule();
 	do {
 		val = brcmnand_read_reg(ctrl, BRCMNAND_INTFC_STATUS);
 		if ((val & mask) == expected_val)
 			return 0;
 
+		schedule();
 		cpu_relax();
 	} while (get_timer(base) < limit);
 #endif /* __UBOOT__ */

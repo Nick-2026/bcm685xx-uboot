@@ -438,7 +438,7 @@ int ubi_volume_rename(const char *oldname, const char *newname)
 	return ubi_rename_vol((char *)oldname, (char *)newname);
 }
 
-static int ubi_volume_continue_write(char *volume, void *buf, size_t size)
+int ubi_volume_continue_write(char *volume, void *buf, size_t size)
 {
 	int err;
 	struct ubi_volume *vol;
@@ -469,6 +469,7 @@ static int ubi_volume_continue_write(char *volume, void *buf, size_t size)
 			ubi_warn(ubi, "volume %d on UBI device %d is corrupt",
 				 vol->vol_id, ubi->ubi_num);
 			vol->corrupted = 1;
+			return EIO;
 		}
 
 		vol->checked = 1;

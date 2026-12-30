@@ -47,6 +47,20 @@ struct bcm6856_tewa_eth_priv {
 /*
  * Keep in sync with enum tewa_hw_reg and the DT node's reg-names property.
  */
+#ifdef CONFIG_BCM6858
+static const char *const tewa_eth_reg_names[TEWA_HW_REG_COUNT] = {
+	[0] = "lport",
+	[1] = "rnr0",
+	[2] = "psram",
+	[3] = "xrdp",
+	[4] = "pmc",
+};
+
+static bool tewa_eth_reg_required(enum tewa_hw_reg reg)
+{
+	return reg < 5;
+}
+#else
 static const char *const tewa_eth_reg_names[TEWA_HW_REG_COUNT] = {
 	[TEWA_HW_REG_XRDP]		= "xrdp",
 	[TEWA_HW_REG_BBH]		= "bbh",
@@ -74,6 +88,7 @@ static bool tewa_eth_reg_required(enum tewa_hw_reg reg)
 		return false;
 	}
 }
+#endif
 
 static int tewa_eth_of_to_plat(struct udevice *dev)
 {
@@ -101,11 +116,19 @@ static int tewa_eth_of_to_plat(struct udevice *dev)
 	pdata->max_speed = dev_read_u32_default(dev, "max-speed", 0);
 
 	priv->hw.port = dev_read_u32_default(dev, "brcm,port", 0);
+#ifdef CONFIG_BCM6858
+	if (priv->hw.port > 4 || priv->hw.port == 3) {
+		dev_err(dev, "invalid brcm,port %u (valid ports: 0..2, 4)\n",
+			priv->hw.port);
+		return -EINVAL;
+	}
+#else
 	if (priv->hw.port > 5 || priv->hw.port == 3 || priv->hw.port == 4) {
 		dev_err(dev, "invalid brcm,port %u (valid ports: 0..2, 5)\n",
 			priv->hw.port);
 		return -EINVAL;
 	}
+#endif
 
 	/*
 	 * Preferred binding: phy-handle = <&egphy1> where the PHY node's reg
@@ -137,8 +160,13 @@ static int tewa_mdio_read(struct mii_dev *bus, int addr, int devad, int reg)
 {
 	struct bcm6856_tewa_eth_priv *priv = bus->priv;
 
-	if (devad != MDIO_DEVAD_NONE)
+	if (devad != MDIO_DEVAD_NONE) {
+#ifdef CONFIG_BCM6858
+		return tewa_hw_mdio_c45_read(&priv->hw, addr, devad, reg);
+#else
 		return -EOPNOTSUPP;
+#endif
+	}
 
 	return tewa_hw_mdio_read(&priv->hw, addr, reg);
 }
@@ -148,8 +176,13 @@ static int tewa_mdio_write(struct mii_dev *bus, int addr, int devad, int reg,
 {
 	struct bcm6856_tewa_eth_priv *priv = bus->priv;
 
-	if (devad != MDIO_DEVAD_NONE)
+	if (devad != MDIO_DEVAD_NONE) {
+#ifdef CONFIG_BCM6858
+		return tewa_hw_mdio_c45_write(&priv->hw, addr, devad, reg, val);
+#else
 		return -EOPNOTSUPP;
+#endif
+	}
 
 	return tewa_hw_mdio_write(&priv->hw, addr, reg, val);
 }
@@ -162,6 +195,10 @@ static int tewa_eth_probe(struct udevice *dev)
 
 	/* Resolve every MMIO window named in the DT node. */
 	for (i = 0; i < TEWA_HW_REG_COUNT; i++) {
+		if (!tewa_eth_reg_names[i]) {
+			priv->hw.regs[i] = NULL;
+			continue;
+		}
 		priv->hw.regs[i] = dev_remap_addr_name(dev,
 						      tewa_eth_reg_names[i]);
 		if (!priv->hw.regs[i]) {
@@ -201,8 +238,13 @@ static int tewa_eth_probe(struct udevice *dev)
 	priv->bus = bus;
 	priv->phydev = NULL;
 
+#ifdef CONFIG_BCM6858
+	printf("%s: multi-port BCM6858 LPORT/XRDP ready (ports 0..2 1G QEGPHY + port 4 10G warm-detect)\n",
+	       dev->name);
+#else
 	printf("%s: multi-port XRDP ready (port 5 2.5G YT8821C/RTL8221B + ports 0..2 1G EGPHY)\n",
 	       dev->name);
+#endif
 	return 0;
 
 err_mdio_free:
@@ -363,6 +405,7 @@ static const struct eth_ops tewa_eth_ops = {
 static const struct udevice_id tewa_eth_ids[] = {
 	{ .compatible = "brcm,bcm685xx-eth" },
 	{ .compatible = "brcm,bcm6856-tewa-eth" },
+	{ .compatible = "brcm,bcm6858-xrdp-eth" },
 	{ /* sentinel */ }
 };
 
@@ -376,5 +419,5 @@ U_BOOT_DRIVER(bcm685xx_eth) = {
 	.ops		= &tewa_eth_ops,
 	.priv_auto	= sizeof(struct bcm6856_tewa_eth_priv),
 	.plat_auto	= sizeof(struct eth_pdata),
-	.flags		= DM_FLAG_ALLOC_PRIV_DMA,
+	.flags		= DM_FLAG_ALLOC_PRIV_DMA | DM_FLAG_ACTIVE_DMA | DM_FLAG_OS_PREPARE,
 };

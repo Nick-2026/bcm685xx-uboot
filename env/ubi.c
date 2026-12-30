@@ -33,6 +33,16 @@ DECLARE_GLOBAL_DATA_PTR;
 #define ENV_UBI_VOLUME_REDUND "invalid"
 #endif
 
+__weak const char *env_ubi_get_vol_name(void)
+{
+	return CONFIG_ENV_UBI_VOLUME;
+}
+
+__weak const char *env_ubi_get_vol_name_redund(void)
+{
+	return ENV_UBI_VOLUME_REDUND;
+}
+
 #ifdef CONFIG_ENV_REDUNDANT
 static int env_ubi_save(void)
 {
@@ -50,21 +60,23 @@ static int env_ubi_save(void)
 	}
 
 	if (gd->env_valid == ENV_VALID) {
+		const char *vol = env_ubi_get_vol_name_redund();
+
 		puts("Writing to redundant UBI... ");
-		if (ubi_volume_write(CONFIG_ENV_UBI_VOLUME_REDUND,
+		if (ubi_volume_write((char *)vol,
 				     (void *)env_new, 0, CONFIG_ENV_SIZE)) {
 			printf("\n** Unable to write env to %s:%s **\n",
-			       CONFIG_ENV_UBI_PART,
-			       CONFIG_ENV_UBI_VOLUME_REDUND);
+			       CONFIG_ENV_UBI_PART, vol);
 			return 1;
 		}
 	} else {
+		const char *vol = env_ubi_get_vol_name();
+
 		puts("Writing to UBI... ");
-		if (ubi_volume_write(CONFIG_ENV_UBI_VOLUME,
+		if (ubi_volume_write((char *)vol,
 				     (void *)env_new, 0, CONFIG_ENV_SIZE)) {
 			printf("\n** Unable to write env to %s:%s **\n",
-			       CONFIG_ENV_UBI_PART,
-			       CONFIG_ENV_UBI_VOLUME);
+			       CONFIG_ENV_UBI_PART, vol);
 			return 1;
 		}
 	}
@@ -91,11 +103,15 @@ static int env_ubi_save(void)
 		return 1;
 	}
 
-	if (ubi_volume_write(CONFIG_ENV_UBI_VOLUME, (void *)env_new, 0,
-			     CONFIG_ENV_SIZE)) {
-		printf("\n** Unable to write env to %s:%s **\n",
-		       CONFIG_ENV_UBI_PART, CONFIG_ENV_UBI_VOLUME);
-		return 1;
+	{
+		const char *vol = env_ubi_get_vol_name();
+
+		if (ubi_volume_write((char *)vol, (void *)env_new, 0,
+				     CONFIG_ENV_SIZE)) {
+			printf("\n** Unable to write env to %s:%s **\n",
+			       CONFIG_ENV_UBI_PART, vol);
+			return 1;
+		}
 	}
 
 	puts("done\n");
@@ -132,17 +148,22 @@ static int env_ubi_load(void)
 		return -EIO;
 	}
 
-	read1_fail = ubi_volume_read(CONFIG_ENV_UBI_VOLUME, (void *)tmp_env1, 0,
-				     CONFIG_ENV_SIZE);
-	if (read1_fail)
-		printf("\n** Unable to read env from %s:%s **\n",
-		       CONFIG_ENV_UBI_PART, CONFIG_ENV_UBI_VOLUME);
+	{
+		const char *vol1 = env_ubi_get_vol_name();
+		const char *vol2 = env_ubi_get_vol_name_redund();
 
-	read2_fail = ubi_volume_read(CONFIG_ENV_UBI_VOLUME_REDUND,
-				     (void *)tmp_env2, 0, CONFIG_ENV_SIZE);
-	if (read2_fail)
-		printf("\n** Unable to read redundant env from %s:%s **\n",
-		       CONFIG_ENV_UBI_PART, CONFIG_ENV_UBI_VOLUME_REDUND);
+		read1_fail = ubi_volume_read((char *)vol1, (void *)tmp_env1, 0,
+					     CONFIG_ENV_SIZE);
+		if (read1_fail)
+			printf("\n** Unable to read env from %s:%s **\n",
+			       CONFIG_ENV_UBI_PART, vol1);
+
+		read2_fail = ubi_volume_read((char *)vol2,
+					     (void *)tmp_env2, 0, CONFIG_ENV_SIZE);
+		if (read2_fail)
+			printf("\n** Unable to read redundant env from %s:%s **\n",
+			       CONFIG_ENV_UBI_PART, vol2);
+	}
 
 	return env_import_redund((char *)tmp_env1, read1_fail, (char *)tmp_env2,
 				 read2_fail, H_EXTERNAL);
@@ -169,11 +190,15 @@ static int env_ubi_load(void)
 		return -EIO;
 	}
 
-	if (ubi_volume_read(CONFIG_ENV_UBI_VOLUME, buf, 0, CONFIG_ENV_SIZE)) {
-		printf("\n** Unable to read env from %s:%s **\n",
-		       CONFIG_ENV_UBI_PART, CONFIG_ENV_UBI_VOLUME);
-		env_set_default(NULL, 0);
-		return -EIO;
+	{
+		const char *vol = env_ubi_get_vol_name();
+
+		if (ubi_volume_read((char *)vol, buf, 0, CONFIG_ENV_SIZE)) {
+			printf("\n** Unable to read env from %s:%s **\n",
+			       CONFIG_ENV_UBI_PART, vol);
+			env_set_default(NULL, 0);
+			return -EIO;
+		}
 	}
 
 	return env_import(buf, 1, H_EXTERNAL);
@@ -193,20 +218,23 @@ static int env_ubi_erase(void)
 
 	memset(env_buf, 0x0, CONFIG_ENV_SIZE);
 
-	if (ubi_volume_write(CONFIG_ENV_UBI_VOLUME,
-			     (void *)env_buf, 0, CONFIG_ENV_SIZE)) {
-		printf("\n** Unable to erase env to %s:%s **\n",
-		       CONFIG_ENV_UBI_PART,
-		       CONFIG_ENV_UBI_VOLUME);
-		ret = 1;
-	}
-	if (IS_ENABLED(CONFIG_ENV_REDUNDANT)) {
-		if (ubi_volume_write(ENV_UBI_VOLUME_REDUND,
+	{
+		const char *vol1 = env_ubi_get_vol_name();
+		const char *vol2 = env_ubi_get_vol_name_redund();
+
+		if (ubi_volume_write((char *)vol1,
 				     (void *)env_buf, 0, CONFIG_ENV_SIZE)) {
 			printf("\n** Unable to erase env to %s:%s **\n",
-			       CONFIG_ENV_UBI_PART,
-			       ENV_UBI_VOLUME_REDUND);
+			       CONFIG_ENV_UBI_PART, vol1);
 			ret = 1;
+		}
+		if (IS_ENABLED(CONFIG_ENV_REDUNDANT)) {
+			if (ubi_volume_write((char *)vol2,
+					     (void *)env_buf, 0, CONFIG_ENV_SIZE)) {
+				printf("\n** Unable to erase env to %s:%s **\n",
+				       CONFIG_ENV_UBI_PART, vol2);
+				ret = 1;
+			}
 		}
 	}
 

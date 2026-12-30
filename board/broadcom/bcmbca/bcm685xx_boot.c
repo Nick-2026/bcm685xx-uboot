@@ -34,16 +34,26 @@ DECLARE_GLOBAL_DATA_PTR;
 /*
  * Core FLD bootloader chain & custom U-Boot persistence volumes:
  * NEVER deleted or overwritten, even during UBI rebuild.
+ * Includes both unified board-agnostic names (`uboot`/`uboot_mode`/`uboot_env`*)
+ * and legacy board-prefixed names (`tewa_*`, `hg5382a3_*`) for zero-breakage upgrades.
  */
 static const char *const tewa_core_locked_vols[] = {
 	"metadata1",
 	"metadata2",
 	"bootfs1",
 	"bootfs2",
-	TEWA_VOL_UBOOT,
-	TEWA_VOL_MODE,
-	TEWA_VOL_ENV,
-	TEWA_VOL_ENV_R,
+	BCM_VOL_UBOOT,
+	BCM_VOL_MODE,
+	BCM_VOL_ENV,
+	BCM_VOL_ENV_R,
+	BCM_LEGACY_TEWA_UBOOT,
+	BCM_LEGACY_TEWA_MODE,
+	BCM_LEGACY_TEWA_ENV,
+	BCM_LEGACY_TEWA_ENV_R,
+	BCM_LEGACY_HG_UBOOT,
+	BCM_LEGACY_HG_MODE,
+	BCM_LEGACY_HG_ENV,
+	BCM_LEGACY_HG_ENV_R,
 };
 
 /*
@@ -56,6 +66,12 @@ static const struct {
 	int vol_id;
 	bool dynamic;
 } tewa_stock_os_vols[] = {
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	{ "rootfs1", 4,  true },
+	{ "rootfs2", 6,  true },
+	{ "felix1",  7,  true },
+	{ "felix2",  8,  true },
+#else
 	{ "apps",    0,  true },
 	{ "rootfs1", 4,  true },
 	{ "rootfs2", 6,  true },
@@ -63,16 +79,28 @@ static const struct {
 	{ "bob",     13, true },
 	{ "frwk1",   17, true },
 	{ "frwk2",   18, true },
+#endif
 };
 
-/* Front-panel 6-LED order for chasing marquee (all active LOW on &gpio0). */
+/* Front-panel active-LOW LED order for chasing marquee. */
 static const unsigned int tewa_chase_leds[] = {
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	TEWA_GPIO_LED_POWER,
+	HG5382A3_LED_PON,
+	HG5382A3_LED_LOS,
+	HG5382A3_LED_LAN4,
+	HG5382A3_LED_LAN3,
+	HG5382A3_LED_LAN2,
+	HG5382A3_LED_USB1,
+	TEWA_GPIO_LED_USB2,
+#else
 	TEWA_GPIO_LED_POWER,
 	TEWA_GPIO_LED_PON,
 	TEWA_GPIO_LED_LOS,
 	TEWA_GPIO_LED_WAN,
 	TEWA_GPIO_LED_VOIP1,
 	TEWA_GPIO_LED_LAN5,
+#endif
 };
 
 static enum tewa_led_state tewa_led_cur = TEWA_LED_OFF;
@@ -85,6 +113,107 @@ static bool tewa_reset_pin_ready;
 static bool tewa_reset_latched;
 static bool tewa_reset_timing;
 static ulong tewa_reset_press_ts;
+
+/*
+ * Runtime volume-name resolution:
+ * Prefer unified board-agnostic names (`uboot`/`uboot_mode`/`uboot_env`/`uboot_env_r`),
+ * seamlessly falling back to legacy `tewa_*` or `hg5382a3_*` volumes when an
+ * already-migrated flash layout is detected.
+ */
+static const char *bcm_resolve_vol(const char *canonical,
+				   const char *legacy_tewa,
+				   const char *legacy_hg)
+{
+#if IS_ENABLED(CONFIG_CMD_UBI)
+	if (ubi_devices[0]) {
+		if (ubi_volume_exists(canonical))
+			return canonical;
+		if (legacy_tewa && ubi_volume_exists(legacy_tewa))
+			return legacy_tewa;
+		if (legacy_hg && ubi_volume_exists(legacy_hg))
+			return legacy_hg;
+	}
+#endif
+	return canonical;
+}
+
+const char *bcm_vol_uboot(void)
+{
+	return bcm_resolve_vol(BCM_VOL_UBOOT, BCM_LEGACY_TEWA_UBOOT,
+			       BCM_LEGACY_HG_UBOOT);
+}
+
+const char *bcm_vol_mode(void)
+{
+	return bcm_resolve_vol(BCM_VOL_MODE, BCM_LEGACY_TEWA_MODE,
+			       BCM_LEGACY_HG_MODE);
+}
+
+const char *bcm_vol_env(void)
+{
+	return bcm_resolve_vol(BCM_VOL_ENV, BCM_LEGACY_TEWA_ENV,
+			       BCM_LEGACY_HG_ENV);
+}
+
+const char *bcm_vol_env_r(void)
+{
+	return bcm_resolve_vol(BCM_VOL_ENV_R, BCM_LEGACY_TEWA_ENV_R,
+			       BCM_LEGACY_HG_ENV_R);
+}
+
+const char *env_ubi_get_vol_name(void)
+{
+	return bcm_vol_env();
+}
+
+const char *env_ubi_get_vol_name_redund(void)
+{
+	return bcm_vol_env_r();
+}
+
+const char *bcm_env_get_boot_default(void)
+{
+	const char *v = env_get("boot_default");
+
+	if (v && *v)
+		return v;
+	v = env_get("tewa_boot_default");
+	if (v && *v)
+		return v;
+	v = env_get("hg5382a3_boot_default");
+	if (v && *v)
+		return v;
+	return NULL;
+}
+
+const char *bcm_env_get_boot_once(void)
+{
+	const char *v = env_get("boot_once");
+
+	if (v && *v)
+		return v;
+	v = env_get("tewa_boot_once");
+	if (v && *v)
+		return v;
+	v = env_get("hg5382a3_boot_once");
+	if (v && *v)
+		return v;
+	return NULL;
+}
+
+void bcm_env_set_boot_default(const char *val)
+{
+	env_set("boot_default", val);
+	env_set("tewa_boot_default", NULL);
+	env_set("hg5382a3_boot_default", NULL);
+}
+
+void bcm_env_set_boot_once(const char *val)
+{
+	env_set("boot_once", val);
+	env_set("tewa_boot_once", NULL);
+	env_set("hg5382a3_boot_once", NULL);
+}
 
 bool tewa_is_core_locked_vol(const char *name)
 {
@@ -221,15 +350,43 @@ static bool tewa_reset_button_held(void)
 
 void tewa_led_set(unsigned int gpio, bool on)
 {
-	unsigned int bank = gpio / 32;
-	u32 bit = BIT(gpio % 32);
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	if (TEWA_IS_BCLED(gpio)) {
+		unsigned int b = TEWA_BCLED_BIT(gpio);
+		u32 bit = BIT(b);
 
-	/* All front-panel LEDs are active LOW: 0 = ON, 1 = OFF. */
-	if (on)
-		clrbits_32((void __iomem *)BCM6856_GPIO_DATA(bank), bit);
-	else
-		setbits_32((void __iomem *)BCM6856_GPIO_DATA(bank), bit);
-	setbits_32((void __iomem *)BCM6856_GPIO_DIR(bank), bit);
+		if (on) {
+			u32 sh = (b & 7U) * 4U;
+			u32 v = readl((void __iomem *)(BCM6856_LED_FLASH_RATE1 +
+						       (b >> 3) * 4));
+			writel(v & ~(0xfU << sh),
+			       (void __iomem *)(BCM6856_LED_FLASH_RATE1 +
+						(b >> 3) * 4));
+			v = readl((void __iomem *)(BCM6856_LED_BRIGHT1 +
+						   (b >> 3) * 4));
+			writel((v & ~(0xfU << sh)) | (9U << sh),
+			       (void __iomem *)(BCM6856_LED_BRIGHT1 +
+						(b >> 3) * 4));
+			setbits_32((void __iomem *)BCM6856_LED_SW_DATA, bit);
+		} else {
+			clrbits_32((void __iomem *)BCM6856_LED_SW_DATA, bit);
+		}
+		clrbits_32((void __iomem *)BCM6856_LED_PAR_POL, bit);
+		clrbits_32((void __iomem *)BCM6856_LED_MASK, bit);
+		return;
+	}
+#endif
+	{
+		unsigned int bank = gpio / 32;
+		u32 bit = BIT(gpio % 32);
+
+		/* Plain GPIO front-panel LEDs are active LOW: 0 = ON, 1 = OFF. */
+		if (on)
+			clrbits_32((void __iomem *)BCM6856_GPIO_DATA(bank), bit);
+		else
+			setbits_32((void __iomem *)BCM6856_GPIO_DATA(bank), bit);
+		setbits_32((void __iomem *)BCM6856_GPIO_DIR(bank), bit);
+	}
 }
 
 static void tewa_led_set_all(bool on)
@@ -240,12 +397,43 @@ static void tewa_led_set_all(bool on)
 		tewa_led_set(tewa_chase_leds[i], on);
 }
 
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+extern u32 tewa_hw_get_port_link_mask(void);
+
+static int hg5382a3_led_to_switch_port(unsigned int led_id)
+{
+	switch (led_id) {
+	case HG5382A3_LED_LAN2:
+		return 2;	/* UNIMAC2 / eth1 / EGPHY3 */
+	case HG5382A3_LED_LAN3:
+		return 1;	/* UNIMAC1 / eth2 / EGPHY2 */
+	case HG5382A3_LED_LAN4:
+		return 0;	/* UNIMAC0 / eth3 / EGPHY1 */
+	default:
+		return -1;
+	}
+}
+#endif
+
 static void tewa_led_show_index(int active_idx)
 {
 	int i;
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	u32 link_mask = tewa_hw_get_port_link_mask();
+#endif
 
-	for (i = 0; i < ARRAY_SIZE(tewa_chase_leds); i++)
+	for (i = 0; i < ARRAY_SIZE(tewa_chase_leds); i++) {
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+		int port = hg5382a3_led_to_switch_port(tewa_chase_leds[i]);
+
+		/* Lock-free cached link state from Ethernet driver: zero MDIO race. */
+		if (port >= 0 && (link_mask & BIT(port))) {
+			tewa_led_set(tewa_chase_leds[i], true);
+			continue;
+		}
+#endif
 		tewa_led_set(tewa_chase_leds[i], i == active_idx);
+	}
 }
 
 void tewa_led_boot_sweep(void)
@@ -301,7 +489,11 @@ void tewa_led_apply(enum tewa_led_state state)
 	case TEWA_LED_FAILED:
 		/* Error: red LOS rapid blink only. */
 		tewa_led_set_all(false);
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+		tewa_led_set(HG5382A3_LED_LOS, true);
+#else
 		tewa_led_set(TEWA_GPIO_LED_LOS, true);
+#endif
 		break;
 	}
 }
@@ -355,7 +547,11 @@ void tewa_led_poll(void)
 			return;
 		tewa_led_ts = get_timer(0);
 		tewa_led_phase = !tewa_led_phase;
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+		tewa_led_set(HG5382A3_LED_LOS, tewa_led_phase);
+#else
 		tewa_led_set(TEWA_GPIO_LED_LOS, tewa_led_phase);
+#endif
 		break;
 	default:
 		return;
@@ -424,6 +620,7 @@ static int tewa_ensure_custom_vol(const char *name, int preferred_id,
 
 int tewa_mode_read(u32 *mode_out)
 {
+	const char *mode_vol;
 	__le32 raw = 0;
 	int ret;
 
@@ -431,10 +628,11 @@ int tewa_mode_read(u32 *mode_out)
 	if (ret)
 		return ret;
 
-	if (!ubi_volume_exists(TEWA_VOL_MODE))
+	mode_vol = bcm_vol_mode();
+	if (!ubi_volume_exists(mode_vol))
 		return -ENOENT;
 
-	ret = ubi_volume_read_quiet((char *)TEWA_VOL_MODE, (char *)&raw, 0,
+	ret = ubi_volume_read_quiet((char *)mode_vol, (char *)&raw, 0,
 				    sizeof(raw));
 	if (ret)
 		return tewa_ubi_norm_err(ret);
@@ -447,6 +645,7 @@ int tewa_mode_read(u32 *mode_out)
 
 int tewa_mode_write(u32 mode)
 {
+	const char *mode_vol;
 	__le32 raw = cpu_to_le32(mode);
 	int ret;
 
@@ -457,18 +656,20 @@ int tewa_mode_write(u32 mode)
 	if (!ubi_devices[0] || ubi_devices[0]->ro_mode)
 		return -EROFS;
 
-	ret = tewa_ensure_custom_vol(TEWA_VOL_MODE, TEWA_VOL_MODE_ID,
+	mode_vol = bcm_vol_mode();
+	ret = tewa_ensure_custom_vol(mode_vol, TEWA_VOL_MODE_ID,
 				     (int64_t)ubi_devices[0]->leb_size,
 				     true, NULL);
 	if (ret)
 		return ret;
 
-	ret = ubi_volume_write((char *)TEWA_VOL_MODE, &raw, 0, sizeof(raw));
+	ret = ubi_volume_write((char *)mode_vol, &raw, 0, sizeof(raw));
 	return tewa_ubi_norm_err(ret);
 }
 
 int tewa_init_persist_vols(void)
 {
+	const char *mode_vol, *env_vol, *env_r_vol;
 	bool mode_created = false, env_created = false, env_r_created = false;
 	int64_t one_leb;
 	int ret;
@@ -481,40 +682,43 @@ int tewa_init_persist_vols(void)
 		return -EROFS;
 
 	one_leb = (int64_t)ubi_devices[0]->leb_size;
+	mode_vol = bcm_vol_mode();
+	env_vol = bcm_vol_env();
+	env_r_vol = bcm_vol_env_r();
 
-	ret = tewa_ensure_custom_vol(TEWA_VOL_MODE, TEWA_VOL_MODE_ID,
+	ret = tewa_ensure_custom_vol(mode_vol, TEWA_VOL_MODE_ID,
 				     one_leb, true, &mode_created);
 	if (ret) {
-		printf("Failed to create '%s' (%d).\n", TEWA_VOL_MODE, ret);
+		printf("Failed to create '%s' (%d).\n", mode_vol, ret);
 		return ret;
 	}
 	if (mode_created) {
 		ret = tewa_mode_write(TEWA_MODE_CUSTOM);
 		if (ret) {
 			printf("Failed to initialize '%s' (%d).\n",
-			       TEWA_VOL_MODE, ret);
+			       mode_vol, ret);
 			return ret;
 		}
 	}
 
-	ret = tewa_ensure_custom_vol(TEWA_VOL_ENV, TEWA_VOL_ENV_ID,
+	ret = tewa_ensure_custom_vol(env_vol, TEWA_VOL_ENV_ID,
 				     one_leb, true, &env_created);
 	if (ret) {
-		printf("Failed to create '%s' (%d).\n", TEWA_VOL_ENV, ret);
+		printf("Failed to create '%s' (%d).\n", env_vol, ret);
 		return ret;
 	}
 
-	ret = tewa_ensure_custom_vol(TEWA_VOL_ENV_R, TEWA_VOL_ENV_R_ID,
+	ret = tewa_ensure_custom_vol(env_r_vol, TEWA_VOL_ENV_R_ID,
 				     one_leb, true, &env_r_created);
 	if (ret) {
-		printf("Failed to create '%s' (%d).\n", TEWA_VOL_ENV_R, ret);
+		printf("Failed to create '%s' (%d).\n", env_r_vol, ret);
 		return ret;
 	}
 
 	if (!env_get("httpd_dhcp"))
 		env_set("httpd_dhcp", "1");
-	if (!env_get("tewa_boot_default"))
-		env_set("tewa_boot_default", "recovery");
+	if (!bcm_env_get_boot_default())
+		bcm_env_set_boot_default("recovery");
 
 	if (env_save()) {
 		puts("Failed to save persistent UBI environment.\n");
@@ -525,9 +729,9 @@ int tewa_init_persist_vols(void)
 		(void)env_save();
 
 	printf("Persistent volumes ready: %s (vol %d), %s (vol %d), %s (vol %d).\n",
-	       TEWA_VOL_MODE, TEWA_VOL_MODE_ID,
-	       TEWA_VOL_ENV, TEWA_VOL_ENV_ID,
-	       TEWA_VOL_ENV_R, TEWA_VOL_ENV_R_ID);
+	       mode_vol, TEWA_VOL_MODE_ID,
+	       env_vol, TEWA_VOL_ENV_ID,
+	       env_r_vol, TEWA_VOL_ENV_R_ID);
 
 	return 0;
 }
@@ -575,7 +779,8 @@ int tewa_factory_validate(const void *buf, size_t size,
 		return -EINVAL;
 
 	if (memcmp(raw + TEWA_FAC_HDR_MAGIC, TEWA_FACTORY_MAGIC,
-		   TEWA_FACTORY_MAGIC_LEN))
+		   TEWA_FACTORY_MAGIC_LEN) &&
+	    memcmp(raw + TEWA_FAC_HDR_MAGIC, "BCM685XXFAC", 11))
 		return -EINVAL;
 
 	version = get_unaligned_le32(raw + TEWA_FAC_HDR_VERSION);
@@ -779,8 +984,8 @@ int tewa_factory_flash(const void *data, size_t size, void (*service)(void))
 
 	if (info.has_mac && !env_get("ethaddr")) {
 		env_set("ethaddr", info.mac_str);
-		if (ubi_volume_exists(TEWA_VOL_ENV) &&
-		    ubi_volume_exists(TEWA_VOL_ENV_R))
+		if (ubi_volume_exists(bcm_vol_env()) &&
+		    ubi_volume_exists(bcm_vol_env_r()))
 			(void)env_save();
 	}
 
@@ -815,13 +1020,16 @@ int tewa_rebuild_ubi(void (*service)(void))
 	 * TPL boot chain and persisted custom U-Boot are intact.
 	 */
 	if (!ubi_volume_exists("metadata1") || !ubi_volume_exists("metadata2") ||
-	    !ubi_volume_exists("bootfs2") || !ubi_volume_exists(TEWA_VOL_UBOOT)) {
-		puts("Refusing UBI rebuild: core FLD boot volumes (metadata1/2, bootfs2) or tewa_uboot missing.\n");
+	    (!ubi_volume_exists("bootfs1") && !ubi_volume_exists("bootfs2")) ||
+	    !ubi_volume_exists(bcm_vol_uboot())) {
+		printf("Refusing UBI rebuild: core FLD boot volumes (metadata1/2, bootfs1/2) or %s missing.\n",
+		       bcm_vol_uboot());
 		return -EPERM;
 	}
 
-	puts("Starting TEWA-1108V FLD-safe UBI rebuild...\n");
-	puts("Preserving core locked volumes: metadata1, metadata2, bootfs1, bootfs2, tewa_uboot, tewa_mode, tewa_env, tewa_env_r.\n");
+	puts("Starting BCM68560 FLD-safe UBI rebuild...\n");
+	printf("Preserving core locked volumes: metadata1, metadata2, bootfs1, bootfs2, %s, %s, %s, %s.\n",
+	       bcm_vol_uboot(), bcm_vol_mode(), bcm_vol_env(), bcm_vol_env_r());
 
 	for (i = 0; i < ubi->vtbl_slots; i++) {
 		if (!ubi->volumes[i])
@@ -866,13 +1074,13 @@ int tewa_rebuild_ubi(void (*service)(void))
 	}
 
 	/* Ensure boot mode targets custom U-Boot recovery/OpenWrt, not removed stock OS. */
-	if (ubi_volume_exists(TEWA_VOL_MODE))
+	if (ubi_volume_exists(bcm_vol_mode()))
 		(void)tewa_mode_write(TEWA_MODE_CUSTOM);
-	if (env_get("tewa_boot_default") &&
-	    !strcmp(env_get("tewa_boot_default"), "stock")) {
-		env_set("tewa_boot_default", "recovery");
-		if (ubi_volume_exists(TEWA_VOL_ENV) &&
-		    ubi_volume_exists(TEWA_VOL_ENV_R))
+	if (bcm_env_get_boot_default() &&
+	    !strcmp(bcm_env_get_boot_default(), "stock")) {
+		bcm_env_set_boot_default("recovery");
+		if (ubi_volume_exists(bcm_vol_env()) &&
+		    ubi_volume_exists(bcm_vol_env_r()))
 			(void)env_save();
 	}
 
@@ -1020,13 +1228,22 @@ int tewa_restore_stock_vol(const char *name, const void *data, size_t size,
 int tewa_boot_openwrt(void)
 {
 #if IS_ENABLED(CONFIG_CMD_UBI) && IS_ENABLED(CONFIG_FIT)
-	ulong addr = env_get_ulong("loadaddr", 16, TEWA_DEFAULT_LOADADDR);
+	ulong addr = env_get_ulong("loadaddr", 16, BCM_DEFAULT_LOADADDR);
 	phys_addr_t safe_end = min_t(phys_addr_t,
 				     gd->ram_base + gd->ram_size,
 				     gd->start_addr_sp);
 	size_t used_bytes = 0;
 	void *buf;
 	int ret;
+
+	/*
+	 * Legacy migration seeds wrote loadaddr=0x01000000 (which overlaps
+	 * KERNEL_LOADADDR=0x02000000 / PMC@0x04000000 for FIT > 16 MiB).
+	 * Clamp FIT staging to BCM_DEFAULT_LOADADDR (0x08000000) when below
+	 * the safe staging boundary.
+	 */
+	if (addr < BCM_MIN_SAFE_FIT_ADDR)
+		addr = BCM_DEFAULT_LOADADDR;
 
 	ret = tewa_ubi_attach_image();
 	if (ret) {
@@ -1089,9 +1306,17 @@ int tewa_boot_stock(bool permanent)
 	u32 mode = permanent ? TEWA_MODE_STOCK_PERM : TEWA_MODE_STOCK_ONCE;
 	int ret;
 
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	if (!permanent) {
+		puts("One-shot stock boot (ONCE) is not supported by HG5382A3 stock U-Boot (lacks mw); use stock-direct (STOK) instead.\n");
+		return -EOPNOTSUPP;
+	}
+#endif
+
 #if IS_ENABLED(CONFIG_CMD_UBI)
-	if (!tewa_ubi_attach_image() && !ubi_volume_exists("rootfs2")) {
-		puts("Stock rootfs2 volume is absent (rebuilt UBI layout). Restore stock volumes before booting stock OS.\n");
+	if (!tewa_ubi_attach_image() &&
+	    !ubi_volume_exists("rootfs1") && !ubi_volume_exists("rootfs2")) {
+		puts("Stock rootfs1/rootfs2 volumes are absent (rebuilt UBI layout). Restore stock volumes before booting stock OS.\n");
 		return -ENOENT;
 	}
 #endif
@@ -1099,11 +1324,12 @@ int tewa_boot_stock(bool permanent)
 	ret = tewa_mode_write(mode);
 	if (ret) {
 		printf("Failed to write '%s' mode 0x%08x (%d).\n",
-		       TEWA_VOL_MODE, mode, ret);
+		       bcm_vol_mode(), mode, ret);
 		return ret;
 	}
 
-	printf("TEWA mode written: %s (0x%08x); resetting into stock firmware...\n",
+	printf("Boot mode written to '%s': %s (0x%08x); resetting into stock firmware...\n",
+	       bcm_vol_mode(),
 	       permanent ? "stock-perm (STOK)" : "stock-once (ONCE)", mode);
 	tewa_led_apply(TEWA_LED_OFF);
 #if IS_ENABLED(CONFIG_DM_ETH) || IS_ENABLED(CONFIG_NET)
@@ -1152,23 +1378,40 @@ static int do_tewa_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 		tewa_led_apply(TEWA_LED_IDLE);
 		return tewa_run_recovery() ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 	}
-	printf("TEWA Reset button (GPIO82): released (raw=0x%08x)\n",
+	printf("Reset button (GPIO82): released (raw=0x%08x)\n",
 	       tewa_reset_button_raw());
 
+	/*
+	 * 1b. Unified one-shot custom/OpenWrt trial guard (`TRY1` = 0x54525931):
+	 * Distinct from `ONCE` (0x4f4e4345 = one-shot stock!). When set, re-arm
+	 * `STOK` BEFORE booting OpenWrt so any crash/power-cycle returns safely
+	 * to stock firmware without needing a serial console.
+	 */
+	{
+		u32 trial_mode = 0;
+
+		if (tewa_mode_read(&trial_mode) == 0 &&
+		    trial_mode == BCM_MODE_TRIAL_ONCE) {
+			printf("One-shot trial cookie TRY1 detected in '%s': re-arming STOK guard before boot...\n",
+			       bcm_vol_mode());
+			(void)tewa_mode_write(BCM_MODE_STOCK_PERM);
+		}
+	}
+
 	/* 2. Consume one-shot boot override if set. */
-	once = env_get("tewa_boot_once");
+	once = bcm_env_get_boot_once();
 	if (once && *once) {
 		strlcpy(target, once, sizeof(target));
-		env_set("tewa_boot_once", NULL);
+		bcm_env_set_boot_once(NULL);
 #if IS_ENABLED(CONFIG_CMD_UBI)
 		if (!tewa_ubi_attach_image() &&
-		    ubi_volume_exists(TEWA_VOL_ENV) &&
-		    ubi_volume_exists(TEWA_VOL_ENV_R))
+		    ubi_volume_exists(bcm_vol_env()) &&
+		    ubi_volume_exists(bcm_vol_env_r()))
 			(void)env_save();
 #endif
-		printf("TEWA one-shot boot target: %s\n", target);
+		printf("One-shot boot target: %s\n", target);
 	} else {
-		const char *def = env_get("tewa_boot_default");
+		const char *def = bcm_env_get_boot_default();
 
 		strlcpy(target, (def && *def) ? def : "recovery",
 			sizeof(target));
@@ -1178,7 +1421,7 @@ static int do_tewa_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 	if (!strcmp(target, "openwrt")) {
 		ret = tewa_boot_openwrt();
 		if (ret) {
-			printf("OpenWrt boot failed (%d) -> entering TEWA Web Recovery\n",
+			printf("OpenWrt boot failed (%d) -> entering Web Recovery\n",
 			       ret);
 			return tewa_run_recovery() ? CMD_RET_FAILURE :
 						     CMD_RET_SUCCESS;
@@ -1189,7 +1432,7 @@ static int do_tewa_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 	if (!strcmp(target, "stock")) {
 		ret = tewa_boot_stock(false);
 		if (ret) {
-			printf("Stock boot handoff failed (%d) -> entering TEWA Web Recovery\n",
+			printf("Stock boot handoff failed (%d) -> entering Web Recovery\n",
 			       ret);
 			return tewa_run_recovery() ? CMD_RET_FAILURE :
 						     CMD_RET_SUCCESS;
@@ -1200,8 +1443,12 @@ static int do_tewa_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 	return tewa_run_recovery() ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 }
 
+U_BOOT_CMD(bcm_boot, 1, 0, do_tewa_boot,
+	   "BCM685xx OpenWrt / Web Recovery boot dispatcher",
+	   "");
+
 U_BOOT_CMD(tewa_boot, 1, 0, do_tewa_boot,
-	   "TEWA-1108V dual-boot dispatcher (OpenWrt / stock / Web Recovery)",
+	   "alias for bcm_boot (legacy TEWA-1108V bootcmd compatibility)",
 	   "");
 
 static int do_tewa_recovery(struct cmd_tbl *cmdtp, int flag, int argc,
@@ -1210,8 +1457,11 @@ static int do_tewa_recovery(struct cmd_tbl *cmdtp, int flag, int argc,
 	return tewa_run_recovery() ? CMD_RET_FAILURE : CMD_RET_SUCCESS;
 }
 
+U_BOOT_CMD(bcm_recovery, 1, 0, do_tewa_recovery,
+	   "start BCM685xx HTTP recovery service", "");
+
 U_BOOT_CMD(tewa_recovery, 1, 0, do_tewa_recovery,
-	   "start TEWA-1108V HTTP recovery service", "");
+	   "alias for bcm_recovery (legacy compatibility)", "");
 
 static int do_dhcpd(struct cmd_tbl *cmdtp, int flag, int argc,
 		    char *const argv[])

@@ -114,4 +114,8 @@ obj-y += phy/
 obj-y += qe/
 obj-y += ti/
 
-obj-$(CONFIG_BCM685XX_ETH) += bcm685xx_eth.o bcm685xx_eth_hw.o
+obj-$(CONFIG_BCM685XX_ETH) += bcm685xx_eth.o
+ifeq ($(CONFIG_BCM685XX_ETH),y)
+obj-$(CONFIG_BCM6856) += bcm685xx_eth_hw.o
+obj-$(CONFIG_BCM6858) += bcm6858_eth_hw.o
+endif

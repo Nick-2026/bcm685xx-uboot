@@ -30,6 +30,18 @@ ENTRY(armv8_switch_to_el2)
 	bl armv8_el2_to_aarch32
 2:
 	/*
+	 * Mask all asynchronous/IRQ exceptions per ARM64 Linux boot protocol
+	 * and clear HCR_EL2.AMO before entering kernel at EL2 (or EL1).
+	 */
+	msr	daifset, #0xf
+	mrs	x6, CurrentEL
+	cmp	x6, #0x8
+	b.ne	3f
+	mov	x6, #0x80000000
+	msr	hcr_el2, x6
+	isb
+3:
+	/*
 	 * x4 is kernel entry point or switch_to_el1
 	 * if CONFIG_ARMV8_SWITCH_TO_EL1 is defined.
          * When running in EL2 now, jump to the

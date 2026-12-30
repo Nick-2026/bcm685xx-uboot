@@ -1,0 +1,289 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Sony NSD-G3000T (MARINER / Broadcom BCM68580 rev B0 / 968580XREF)
+ * U-Boot 2026.07 device tree.
+ *
+ * Derived from upstream bcm6858.dtsi with verified spin-table CPU release,
+ * 512 MiB DDR3, 19-partition Winbond W29N02GV SLC NAND layout, real 8-LED
+ * front panel, Reset/WPS/Wi-Fi buttons, SoC WDT (0xff802780), and zero-blob
+ * LPORT/XRDP Ethernet node.
+ */
+
+/dts-v1/;
+
+/* Preserve secondary CPU spin-table & CFE stub window (0x00000000..0x0001ffff) */
+/memreserve/ 0x0 0x20000;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+#include "bcm6858.dtsi"
+
+/ {
+	model = "Sony NSD-G3000T (Broadcom BCM68580_B0)";
+	compatible = "sony,nsd-g3000t", "brcm,bcm96858", "brcm,bcm6858", "brcm,bcmbca";
+
+	aliases {
+		serial0 = &uart0;
+		ethernet0 = &bcm6858_eth;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x20000000>;
+	};
+
+	/* 50 MHz peripheral clock feeding SoC WDT at 0xff802780 */
+	wdt_clk: wdt-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <50000000>;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led-line {
+			label = "green:line";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&gpio0 12 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-alarm {
+			label = "red:alarm";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_ALARM;
+			gpios = <&gpio0 15 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-wan {
+			label = "green:wan";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WAN;
+			gpios = <&gpio0 4 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-mode-green {
+			label = "green:mode";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_POWER;
+			gpios = <&gpio0 13 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led-mode-red {
+			label = "red:mode";
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_FAULT;
+			gpios = <&gpio0 14 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-ble {
+			label = "blue:ble";
+			color = <LED_COLOR_ID_BLUE>;
+			function = LED_FUNCTION_BLUETOOTH;
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-smarthome {
+			label = "green:smarthome";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_INDICATOR;
+			gpios = <&gpio0 7 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+
+		led-wps {
+			label = "green:wps";
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_WPS;
+			gpios = <&gpio0 8 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		key-reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&gpio1 22 GPIO_ACTIVE_LOW>;
+		};
+
+		key-wps {
+			label = "wps";
+			linux,code = <KEY_WPS_BUTTON>;
+			gpios = <&gpio1 21 GPIO_ACTIVE_LOW>;
+		};
+
+		key-wifi {
+			label = "wifi";
+			linux,code = <KEY_RFKILL>;
+			gpios = <&gpio1 8 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	bcm6858_eth: ethernet@80138000 {
+		compatible = "brcm,bcm6858-xrdp-eth";
+		reg = <0x0 0x80138000 0x0 0x6000>,
+		      <0x0 0x82200000 0x0 0x100000>,
+		      <0x0 0x82600000 0x0 0x80000>,
+		      <0x0 0x82d00000 0x0 0x30000>,
+		      <0x0 0x80200000 0x0 0x5000>;
+		reg-names = "lport", "rnr0", "psram", "xrdp", "pmc";
+
+		/*
+		 * Default active port: port 0 (eth0, LPORT0, BBH4, QEGPHY MDIO 1).
+		 * Driver activates all 3x 1G QEGPHY ports (0..2, MDIO 1..3) zero-blob
+		 * with automatic hot-plug switching, plus warm-detects 10G BCM84891L
+		 * on port 4 (eth3, LPORT4, BBH0, C45 MDIO 0x1e) when FW is already live.
+		 */
+		brcm,port = <0>;
+		phy-mode = "gmii";
+		phy-handle = <&g3000t_egphy1>;
+		status = "okay";
+	};
+
+	bcm6858_mdio: mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		g3000t_egphy1: ethernet-phy@1 {
+			reg = <1>;
+		};
+	};
+};
+
+/* Override PSCI in upstream bcm6858.dtsi: CFE parks CPUs 1..3 in spin-table @ 0xfff8 */
+&B53_0 {
+	enable-method = "spin-table";
+	cpu-release-addr = <0x0 0xfff8>;
+};
+
+&B53_1 {
+	enable-method = "spin-table";
+	cpu-release-addr = <0x0 0xfff8>;
+};
+
+&B53_2 {
+	enable-method = "spin-table";
+	cpu-release-addr = <0x0 0xfff8>;
+};
+
+&B53_3 {
+	enable-method = "spin-table";
+	cpu-release-addr = <0x0 0xfff8>;
+};
+
+&{/psci} {
+	status = "disabled";
+};
+
+/* Disable unused TWD watchdog; register real SoC WDT at 0xff802780 for sysreset */
+&{/bus@ff800000/timer-mfd@400/watchdog@28} {
+	status = "disabled";
+};
+
+&{/bus@ff800000} {
+	watchdog@2780 {
+		compatible = "brcm,bcm6345-wdt";
+		reg = <0x2780 0x8>;
+		clocks = <&wdt_clk>;
+		u-boot,noautostart;
+	};
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&gpio2 {
+	status = "okay";
+};
+
+&gpio3 {
+	status = "okay";
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&hsspi {
+	status = "okay";
+};
+
+&nand_controller {
+	brcm,wp-not-connected;
+	status = "okay";
+};
+
+&nandcs {
+	nand-on-flash-bbt;
+	brcm,nand-ecc-use-strap;
+	#address-cells = <1>;
+	#size-cells = <1>;
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		/* mtd0: Stage-1 CFE ROM + 7x NVRAM_DATA mirrors */
+		partition@0 {
+			label = "cferom";
+			reg = <0x00000000 0x00200000>;
+			read-only;
+		};
+
+		/* mtd1: SCFLMAPOK flash map (required by Stage-1) */
+		partition@200000 {
+			label = "flash_map";
+			reg = <0x00200000 0x000a0000>;
+			read-only;
+		};
+
+		/* mtd2: Stage-2 U-Boot UBI (vol 10 filestruct_cfe.bin) */
+		partition@2a0000 {
+			label = "cferam1";
+			reg = <0x002a0000 0x00500000>;
+			read-only;
+		};
+
+		/* mtd3: Dedicated read-only factory firmware & calibration UBI (16 MiB) */
+		partition@7a0000 {
+			label = "factory";
+			reg = <0x007a0000 0x01000000>;
+			read-only;
+		};
+
+		/* mtd4: Unified ImmortalWrt UBI (218.25 MiB, TEWA-1108V style) */
+		partition@17a0000 {
+			label = "image";
+			reg = <0x017a0000 0x0da40000>;
+		};
+
+		/* mtd5: On-flash NAND Bad Block Table (14.125 MiB) */
+		partition@f1e0000 {
+			label = "reserved_bbt";
+			reg = <0x0f1e0000 0x00e20000>;
+			read-only;
+		};
+	};
+};

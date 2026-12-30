@@ -882,6 +882,11 @@ int add_mtd_partitions(struct mtd_info *master,
 }
 
 #if CONFIG_IS_ENABLED(DM) && CONFIG_IS_ENABLED(OF_CONTROL)
+__weak void board_mtd_fixup_of_part(struct mtd_info *master,
+				    struct mtd_partition *part)
+{
+}
+
 int add_mtd_partitions_of(struct mtd_info *master)
 {
 	ofnode parts, child;
@@ -935,6 +940,8 @@ int add_mtd_partitions_of(struct mtd_info *master)
 		part.offset = offset;
 		part.size = size;
 		part.ecclayout = master->ecclayout;
+
+		board_mtd_fixup_of_part(master, &part);
 
 		slave = allocate_partition(master, &part, i++, 0);
 		if (IS_ERR(slave))

@@ -229,8 +229,14 @@ int tewa_hw_get_mac(struct tewa_hw *hw, u8 *enetaddr);
 int tewa_hw_adjust_link(struct tewa_hw *hw, int speed, int duplex);
 int tewa_hw_mdio_read(struct tewa_hw *hw, int phy, int reg);
 int tewa_hw_mdio_write(struct tewa_hw *hw, int phy, int reg, u16 value);
+#ifdef CONFIG_BCM6858
+int tewa_hw_mdio_c45_read(struct tewa_hw *hw, int phy, int devad, int reg);
+int tewa_hw_mdio_c45_write(struct tewa_hw *hw, int phy, int devad, int reg,
+			   u16 value);
+#endif
 int tewa_hw_set_promisc(struct tewa_hw *hw, bool enable);
 void tewa_hw_remove(struct tewa_hw *hw);
 const char *tewa_hw_ext_phy_name(void);
+u32 tewa_hw_get_port_link_mask(void);
 
 #endif

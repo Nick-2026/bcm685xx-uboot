@@ -22,6 +22,7 @@
 
 #include "bcm685xx_factory.h"
 #include "bcm685xx_recovery.h"
+#include "bcm685xx_stock_restore.h"
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -34,6 +35,8 @@ DECLARE_GLOBAL_DATA_PTR;
 static char tewa_job_op[32];
 static char tewa_job_mode[24];
 static char tewa_job_target[64];
+static u64 tewa_job_offset;
+static u64 tewa_job_total_size;
 
 static int tewa_ubi_norm_err(int ret)
 {
@@ -79,7 +82,7 @@ static const char *tewa_mode_string(bool ubi_ready)
 {
 	u32 mode = 0;
 
-	if (!ubi_ready || !ubi_volume_exists(TEWA_VOL_MODE))
+	if (!ubi_ready || !ubi_volume_exists(bcm_vol_mode()))
 		return "none";
 
 	if (tewa_mode_read(&mode))
@@ -89,6 +92,8 @@ static const char *tewa_mode_string(bool ubi_ready)
 		return "stock-once";
 	if (mode == TEWA_MODE_STOCK_PERM)
 		return "stock-perm";
+	if (mode == TEWA_MODE_TRIAL_ONCE)
+		return "trial-once";
 
 	return "custom";
 }
@@ -110,8 +115,13 @@ static void tewa_http_info(struct http_json *json)
 	bool stock_bob_present = false;
 	bool stock_data_present = false;
 	struct tewa_factory_info fac;
-	const char *boot_default = env_get("tewa_boot_default");
-	const char *boot_once = env_get("tewa_boot_once");
+	const char *uboot_vol = bcm_vol_uboot();
+	const char *mode_vol = bcm_vol_mode();
+	const char *env_vol = bcm_vol_env();
+	const char *env_r_vol = bcm_vol_env_r();
+	const char *boot_default = bcm_env_get_boot_default();
+	const char *boot_once = bcm_env_get_boot_once();
+	const char *mode_str;
 
 	memset(&fac, 0, sizeof(fac));
 
@@ -130,22 +140,63 @@ static void tewa_http_info(struct http_json *json)
 						&rootfs_data_size))
 				rootfs_data_size = 0;
 		}
-		if (ubi_volume_exists(TEWA_VOL_UBOOT)) {
+		if (ubi_volume_exists(uboot_vol)) {
 			uboot_present = true;
-			if (ubi_volume_get_size(TEWA_VOL_UBOOT, &uboot_size, NULL))
+			if (ubi_volume_get_size(uboot_vol, &uboot_size, NULL))
 				uboot_size = 0;
 		}
-		env_present = ubi_volume_exists(TEWA_VOL_ENV) &&
-			      ubi_volume_exists(TEWA_VOL_ENV_R);
-		stock_rootfs_present = ubi_volume_exists("rootfs2");
+		env_present = ubi_volume_exists(env_vol) &&
+			      ubi_volume_exists(env_r_vol);
+		stock_rootfs_present = ubi_volume_exists("rootfs1") ||
+				       ubi_volume_exists("rootfs2");
 		stock_apps_present = ubi_volume_exists("apps");
 		stock_bob_present = ubi_volume_exists("bob");
 		stock_data_present = ubi_volume_exists("data");
 		(void)tewa_factory_read_info(&fac);
 	}
+	mode_str = tewa_mode_string(ubi_ready);
 
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	json_printf(json, ",\"board_id\":\"fiberhome-hg5382a3\",\"board_name\":\"FiberHome HG5382A3\"");
+	json_printf(json, ",\"soc\":\"BCM68560_B1\",\"boot_cmd\":\"bcm_boot\"");
+	json_printf(json, ",\"led_count\":8,\"supports_rebuild\":true,\"supports_dualboot_stock\":false");
+	json_printf(json, ",\"supports_return_to_stock\":true,\"supports_stock_direct\":false,\"supports_uboot_update\":true");
+	json_printf(json, ",\"stock_os_vols\":[\"rootfs1\",\"rootfs2\",\"felix1\",\"felix2\"]");
+	json_printf(json, ",\"stock_restore_vols\":[{\"name\":\"rootfs1\",\"vol_id\":4,\"desc\":\"原厂主根文件系统\"},{\"name\":\"felix1\",\"vol_id\":7,\"desc\":\"原厂应用卷 1\"},{\"name\":\"rootfs2\",\"vol_id\":6,\"desc\":\"原厂备槽根文件系统\"},{\"name\":\"felix2\",\"vol_id\":8,\"desc\":\"原厂应用卷 2\"}]");
+	json_printf(json, ",\"factory_backup_targets\":[\"loader\"]");
+	json_printf(json, ",\"stock_backup_targets\":[\"loader\",\"bootfs1\",\"rootfs1\",\"felix1\"]");
+	json_printf(json, ",\"project_version\":");
+	json_string(json, "FiberHome HG5382A3 U-Boot 2026.07");
+#else
+	json_printf(json, ",\"board_id\":\"tewa-1108v\",\"board_name\":\"TEWA-1108V\"");
+	json_printf(json, ",\"soc\":\"BCM68560_B1\",\"boot_cmd\":\"bcm_boot\"");
+	json_printf(json, ",\"led_count\":6,\"supports_rebuild\":true,\"supports_dualboot_stock\":false");
+	json_printf(json, ",\"supports_return_to_stock\":true,\"supports_stock_direct\":false,\"supports_uboot_update\":true");
+	json_printf(json, ",\"stock_os_vols\":[\"apps\",\"rootfs1\",\"rootfs2\",\"data\",\"bob\",\"frwk1\",\"frwk2\"]");
+	json_printf(json, ",\"stock_restore_vols\":[{\"name\":\"rootfs2\",\"vol_id\":6,\"desc\":\"原厂主根文件系统\"},{\"name\":\"bob\",\"vol_id\":13,\"desc\":\"原厂光模块校准\"},{\"name\":\"data\",\"vol_id\":10,\"desc\":\"原厂配置与 License\"},{\"name\":\"frwk2\",\"vol_id\":18,\"desc\":\"SAF 框架 2\"},{\"name\":\"frwk1\",\"vol_id\":17,\"desc\":\"SAF 框架 1\"},{\"name\":\"apps\",\"vol_id\":0,\"desc\":\"原厂应用卷\"},{\"name\":\"rootfs1\",\"vol_id\":4,\"desc\":\"原厂备槽根文件系统\"}]");
+	json_printf(json, ",\"factory_backup_targets\":[\"loader\",\"bob\",\"data\"]");
+	json_printf(json, ",\"stock_backup_targets\":[\"loader\",\"bob\",\"data\",\"rootfs2\",\"frwk2\"]");
 	json_printf(json, ",\"project_version\":");
 	json_string(json, "TEWA-1108V U-Boot 2026.07");
+#endif
+	json_printf(json, ",\"env_vol\":");
+	json_string(json, env_vol);
+	json_printf(json, ",\"env_r_vol\":");
+	json_string(json, env_r_vol);
+	json_printf(json, ",\"mode_vol\":");
+	json_string(json, mode_vol);
+	json_printf(json, ",\"uboot_vol\":");
+	json_string(json, uboot_vol);
+	json_printf(json, ",\"protected_mtds\":[\"boot\",\"loader\",\"image\"]");
+	json_printf(json, ",\"protected_vols\":[\"metadata1\",\"metadata2\",\"bootfs1\",\"bootfs2\",");
+	json_string(json, uboot_vol);
+	json_printf(json, ",");
+	json_string(json, mode_vol);
+	json_printf(json, ",");
+	json_string(json, env_vol);
+	json_printf(json, ",");
+	json_string(json, env_r_vol);
+	json_printf(json, "]");
 	json_printf(json, ",\"build_commit\":");
 	json_string(json, version_string);
 	{
@@ -166,6 +217,13 @@ static void tewa_http_info(struct http_json *json)
 		    owrt_present ? "true" : "false", owrt_size);
 	json_printf(json, ",\"rootfs_data_present\":%s,\"rootfs_data_size\":%zu",
 		    rootfs_data_present ? "true" : "false", rootfs_data_size);
+	/* Canonical board-agnostic status fields + legacy aliases */
+	json_printf(json, ",\"uboot_present\":%s,\"uboot_size\":%zu",
+		    uboot_present ? "true" : "false", uboot_size);
+	json_printf(json, ",\"env_present\":%s",
+		    env_present ? "true" : "false");
+	json_printf(json, ",\"boot_mode\":");
+	json_string(json, mode_str);
 	json_printf(json, ",\"tewa_uboot_present\":%s,\"tewa_uboot_size\":%zu",
 		    uboot_present ? "true" : "false", uboot_size);
 	json_printf(json, ",\"tewa_env_present\":%s",
@@ -194,11 +252,22 @@ static void tewa_http_info(struct http_json *json)
 	json_printf(json, ",\"factory_bosa_cal_len\":%u,\"factory_scratchpad_len\":%u",
 		    fac.bosa_cal_len, fac.scratchpad_len);
 	json_printf(json, ",\"tewa_mode\":");
-	json_string(json, tewa_mode_string(ubi_ready));
+	json_string(json, mode_str);
 	json_printf(json, ",\"boot_default\":");
 	json_string(json, (boot_default && *boot_default) ? boot_default : "recovery");
 	json_printf(json, ",\"boot_once\":");
 	json_string(json, boot_once ? boot_once : "");
+	{
+		u64 rs = 0, re = 0, fs = 0;
+
+		if (!bcm_stock_restore_get_bounds(&rs, &re, &fs)) {
+			json_printf(json,
+				    ",\"supports_whole_restore\":true,\"whole_restore_start\":%llu,\"whole_restore_end\":%llu,\"whole_restore_flash_size\":%llu",
+				    (unsigned long long)rs,
+				    (unsigned long long)re,
+				    (unsigned long long)fs);
+		}
+	}
 }
 
 static bool tewa_http_upload_allowed(const char *uri, int content_len)
@@ -317,7 +386,8 @@ static int tewa_ensure_rootfs_data(struct ubi_device *ubi)
 		return 0;
 	}
 
-	pebs = ubi->avail_pebs;
+	/* Leave 2 PEBs free for Linux CONFIG_MTD_UBI_FASTMAP anchor/data PEBs */
+	pebs = ubi->avail_pebs > 2 ? ubi->avail_pebs - 2 : 0;
 	if (pebs < TEWA_ROOTFS_DATA_MIN_PEBS) {
 		printf("Warning: only %d free PEB(s) left; skipping auto-creation of '%s' (need >= %d).\n",
 		       pebs, TEWA_VOL_ROOTFS_DATA, TEWA_ROOTFS_DATA_MIN_PEBS);
@@ -514,7 +584,8 @@ static bool tewa_mem_contains(const u8 *haystack, size_t hlen,
 static int tewa_http_install_loader(ulong addr, size_t size, bool bl2,
 				    void (*service)(void))
 {
-	static const char staging[] = TEWA_VOL_UBOOT ".new";
+	char staging[40];
+	const char *uboot_vol;
 	struct ubi_device *ubi;
 	const u8 *data;
 	size_t old_rsvd_bytes = 0;
@@ -523,7 +594,7 @@ static int tewa_http_install_loader(ulong addr, size_t size, bool bl2,
 	u32 insn0;
 
 	if (bl2) {
-		puts("Primary loader / BL2 update is prohibited on FLD-secure TEWA-1108V.\n");
+		puts("Primary loader / BL2 update is prohibited on FLD-secure BCM68560 boards.\n");
 		return -EPERM;
 	}
 
@@ -559,6 +630,9 @@ static int tewa_http_install_loader(ulong addr, size_t size, bool bl2,
 		goto out_unmap;
 	}
 
+	uboot_vol = bcm_vol_uboot();
+	snprintf(staging, sizeof(staging), "%s.new", uboot_vol);
+
 	if (ubi_volume_exists(staging)) {
 		ret = tewa_ubi_norm_err(ubi_volume_remove(staging));
 		if (ret)
@@ -566,18 +640,18 @@ static int tewa_http_install_loader(ulong addr, size_t size, bool bl2,
 	}
 
 	need_pebs = DIV_ROUND_UP(size, (size_t)ubi->leb_size);
-	if (ubi_volume_exists(TEWA_VOL_UBOOT) &&
-	    !ubi_volume_get_size(TEWA_VOL_UBOOT, NULL, &old_rsvd_bytes))
+	if (ubi_volume_exists(uboot_vol) &&
+	    !ubi_volume_get_size(uboot_vol, NULL, &old_rsvd_bytes))
 		old_pebs = DIV_ROUND_UP(old_rsvd_bytes, (size_t)ubi->leb_size);
 
 	if (ubi->avail_pebs < need_pebs) {
 		if (ubi->avail_pebs + old_pebs < need_pebs) {
 			printf("Insufficient UBI space for '%s': need %d PEBs, have %d free.\n",
-			       TEWA_VOL_UBOOT, need_pebs, ubi->avail_pebs);
+			       uboot_vol, need_pebs, ubi->avail_pebs);
 			ret = -ENOSPC;
 			goto out_unmap;
 		}
-		ret = tewa_ubi_norm_err(ubi_volume_remove(TEWA_VOL_UBOOT));
+		ret = tewa_ubi_norm_err(ubi_volume_remove(uboot_vol));
 		if (ret)
 			goto out_unmap;
 		if (ubi->avail_pebs < need_pebs) {
@@ -633,24 +707,24 @@ static int tewa_http_install_loader(ulong addr, size_t size, bool bl2,
 		goto out_unmap;
 	}
 
-	if (ubi_volume_exists(TEWA_VOL_UBOOT)) {
-		ret = tewa_ubi_norm_err(ubi_volume_remove(TEWA_VOL_UBOOT));
+	if (ubi_volume_exists(uboot_vol)) {
+		ret = tewa_ubi_norm_err(ubi_volume_remove(uboot_vol));
 		if (ret) {
 			printf("Removing old '%s' failed (%d); verified loader stays in '%s'.\n",
-			       TEWA_VOL_UBOOT, ret, staging);
+			       uboot_vol, ret, staging);
 			goto out_unmap;
 		}
 	}
 
-	ret = tewa_ubi_norm_err(ubi_volume_rename(staging, TEWA_VOL_UBOOT));
+	ret = tewa_ubi_norm_err(ubi_volume_rename(staging, uboot_vol));
 	if (ret) {
 		printf("Renaming '%s' to '%s' failed (%d); verified loader stays in '%s'.\n",
-		       staging, TEWA_VOL_UBOOT, ret, staging);
+		       staging, uboot_vol, ret, staging);
 		goto out_unmap;
 	}
 
 	printf("Updated '%s' static volume (vol_id=%d, %zu bytes, verified).\n",
-	       TEWA_VOL_UBOOT, vol_id, size);
+	       uboot_vol, vol_id, size);
 
 out_unmap:
 	unmap_sysmem(data);
@@ -664,8 +738,7 @@ static bool tewa_boot_mode_valid(const char *mode, bool allow_direct,
 		return false;
 	if (!*mode)
 		return allow_empty;
-	if (!strcmp(mode, "openwrt") || !strcmp(mode, "stock") ||
-	    !strcmp(mode, "recovery"))
+	if (!strcmp(mode, "openwrt") || !strcmp(mode, "recovery"))
 		return true;
 	if (allow_direct && !strcmp(mode, "stock-direct"))
 		return true;
@@ -700,7 +773,7 @@ static int tewa_http_job_parse(struct http_json_request *request,
 
 	if (!strcmp(operation, "boot-openwrt") ||
 	    !strcmp(operation, "boot-production") ||
-	    !strcmp(operation, "boot-stock-once") ||
+	    !strcmp(operation, "return-to-stock") ||
 	    !strcmp(operation, "init-persist-vols")) {
 		strlcpy(tewa_job_op, operation, sizeof(tewa_job_op));
 		tewa_job_mode[0] = '\0';
@@ -744,6 +817,29 @@ static int tewa_http_job_parse(struct http_json_request *request,
 		return 0;
 	}
 
+	if (!strcmp(operation, "restore-stock-prepare")) {
+		if (!upload_ready ||
+		    json_uint(request, "total_size", &tewa_job_total_size) ||
+		    !tewa_job_total_size)
+			return -EINVAL;
+		strlcpy(tewa_job_op, operation, sizeof(tewa_job_op));
+		return 0;
+	}
+
+	if (!strcmp(operation, "restore-stock-chunk")) {
+		if (!upload_ready ||
+		    json_uint(request, "offset", &tewa_job_offset))
+			return -EINVAL;
+		strlcpy(tewa_job_op, operation, sizeof(tewa_job_op));
+		return 0;
+	}
+
+	if (!strcmp(operation, "restore-stock-commit") ||
+	    !strcmp(operation, "restore-stock-abort")) {
+		strlcpy(tewa_job_op, operation, sizeof(tewa_job_op));
+		return 0;
+	}
+
 	return 1;
 }
 
@@ -778,6 +874,48 @@ static int tewa_http_job_run(ulong addr, size_t size, void (*service)(void))
 		return ret;
 	}
 
+	if (!strcmp(tewa_job_op, "restore-stock-prepare")) {
+		void *data;
+
+		if (!size || !tewa_http_upload_safe(addr, size))
+			return -EINVAL;
+		tewa_led_apply(TEWA_LED_BUSY);
+		data = map_sysmem(addr, size);
+		ret = bcm_stock_restore_prepare(data, size, tewa_job_total_size,
+						service);
+		unmap_sysmem(data);
+		tewa_led_apply(ret ? TEWA_LED_FAILED : TEWA_LED_IDLE);
+		return ret;
+	}
+
+	if (!strcmp(tewa_job_op, "restore-stock-chunk")) {
+		void *data;
+
+		if (!size || !tewa_http_upload_safe(addr, size))
+			return -EINVAL;
+		tewa_led_apply(TEWA_LED_BUSY);
+		data = map_sysmem(addr, size);
+		ret = bcm_stock_restore_chunk(tewa_job_offset, data, size,
+					      service);
+		unmap_sysmem(data);
+		if (ret)
+			tewa_led_apply(TEWA_LED_FAILED);
+		return ret;
+	}
+
+	if (!strcmp(tewa_job_op, "restore-stock-commit")) {
+		tewa_led_apply(TEWA_LED_BUSY);
+		ret = bcm_stock_restore_commit(service);
+		tewa_led_apply(ret ? TEWA_LED_FAILED : TEWA_LED_DONE);
+		return ret;
+	}
+
+	if (!strcmp(tewa_job_op, "restore-stock-abort")) {
+		bcm_stock_restore_abort();
+		tewa_led_apply(TEWA_LED_IDLE);
+		return 0;
+	}
+
 	if (!strcmp(tewa_job_op, "boot-openwrt") ||
 	    !strcmp(tewa_job_op, "boot-production")) {
 		ret = tewa_boot_openwrt();
@@ -786,9 +924,9 @@ static int tewa_http_job_run(ulong addr, size_t size, void (*service)(void))
 		return ret;
 	}
 
-	if (!strcmp(tewa_job_op, "boot-stock-once")) {
+	if (!strcmp(tewa_job_op, "return-to-stock")) {
 		tewa_led_apply(TEWA_LED_BUSY);
-		ret = tewa_boot_stock(false);
+		ret = tewa_boot_stock(true);
 		if (ret)
 			tewa_led_apply(TEWA_LED_FAILED);
 		return ret;
@@ -802,35 +940,40 @@ static int tewa_http_job_run(ulong addr, size_t size, void (*service)(void))
 	}
 
 	if (!strcmp(tewa_job_op, "set-boot-mode")) {
+		const char *mode_vol = bcm_vol_mode();
+		const char *env_vol = bcm_vol_env();
+		const char *env_r_vol = bcm_vol_env_r();
+
 		tewa_led_apply(TEWA_LED_BUSY);
 		if (!strcmp(tewa_job_mode, "stock-direct")) {
 			ret = tewa_mode_write(TEWA_MODE_STOCK_PERM);
 			if (!ret) {
-				env_set("tewa_boot_default", "stock");
-				if (ubi_volume_exists(TEWA_VOL_ENV) &&
-				    ubi_volume_exists(TEWA_VOL_ENV_R))
+				bcm_env_set_boot_default("stock");
+				if (ubi_volume_exists(env_vol) &&
+				    ubi_volume_exists(env_r_vol))
 					(void)env_save();
-				puts("Boot mode set to stock-direct (tewa_mode=STOK, tewa_boot_default=stock).\n");
+				printf("Boot mode set to stock-direct (%s=STOK, boot_default=stock).\n",
+				       mode_vol);
 			}
 		} else {
 			if (!tewa_ubi_attach_image() &&
-			    ubi_volume_exists(TEWA_VOL_MODE)) {
+			    ubi_volume_exists(mode_vol)) {
 				ret = tewa_mode_write(TEWA_MODE_CUSTOM);
 				if (ret) {
 					tewa_led_apply(TEWA_LED_FAILED);
 					return ret;
 				}
 			}
-			env_set("tewa_boot_default", tewa_job_mode);
+			bcm_env_set_boot_default(tewa_job_mode);
 			if (!tewa_ubi_attach_image() &&
-			    ubi_volume_exists(TEWA_VOL_ENV) &&
-			    ubi_volume_exists(TEWA_VOL_ENV_R)) {
+			    ubi_volume_exists(env_vol) &&
+			    ubi_volume_exists(env_r_vol)) {
 				if (env_save()) {
-					puts("Failed to save tewa_boot_default to UBI env.\n");
+					puts("Failed to save boot_default to UBI env.\n");
 					ret = -EIO;
 				} else {
-					printf("Default boot mode saved: %s (tewa_mode=custom).\n",
-					       tewa_job_mode);
+					printf("Default boot mode saved: %s (%s=custom).\n",
+					       tewa_job_mode, mode_vol);
 					ret = 0;
 				}
 			} else {
@@ -844,14 +987,16 @@ static int tewa_http_job_run(ulong addr, size_t size, void (*service)(void))
 	}
 
 	if (!strcmp(tewa_job_op, "set-boot-once")) {
+		const char *env_vol = bcm_vol_env();
+		const char *env_r_vol = bcm_vol_env_r();
+
 		tewa_led_apply(TEWA_LED_BUSY);
-		env_set("tewa_boot_once",
-			tewa_job_mode[0] ? tewa_job_mode : NULL);
+		bcm_env_set_boot_once(tewa_job_mode[0] ? tewa_job_mode : NULL);
 		if (!tewa_ubi_attach_image() &&
-		    ubi_volume_exists(TEWA_VOL_ENV) &&
-		    ubi_volume_exists(TEWA_VOL_ENV_R)) {
+		    ubi_volume_exists(env_vol) &&
+		    ubi_volume_exists(env_r_vol)) {
 			if (env_save()) {
-				puts("Failed to save tewa_boot_once to UBI env.\n");
+				puts("Failed to save boot_once to UBI env.\n");
 				ret = -EIO;
 			} else {
 				printf("One-shot boot override saved: %s.\n",
@@ -872,22 +1017,25 @@ static int tewa_http_job_run(ulong addr, size_t size, void (*service)(void))
 
 static int tewa_http_set_bootcmd(void)
 {
-	env_set("bootcmd", "tewa_boot");
+	const char *env_vol = bcm_vol_env();
+	const char *env_r_vol = bcm_vol_env_r();
+
+	env_set("bootcmd", "bcm_boot");
 	env_set("ipaddr", "192.168.1.1");
 	env_set("netmask", "255.255.255.0");
 	env_set("httpd_dhcp", "1");
 	env_set("loadaddr", "0x08000000");
 
 	if (!tewa_ubi_attach_image() &&
-	    ubi_volume_exists(TEWA_VOL_ENV) &&
-	    ubi_volume_exists(TEWA_VOL_ENV_R)) {
+	    ubi_volume_exists(env_vol) &&
+	    ubi_volume_exists(env_r_vol)) {
 		if (env_save()) {
 			puts("Warning: failed to save environment to UBI.\n");
 			return -EIO;
 		}
 		puts("Default bootcmd and recovery settings saved to UBI.\n");
 	} else {
-		puts("Default bootcmd and recovery settings applied in RAM (tewa_env not initialized yet).\n");
+		puts("Default bootcmd and recovery settings applied in RAM (persistent env volume not initialized yet).\n");
 	}
 
 	return 0;
@@ -994,10 +1142,33 @@ static int tewa_http_ubi_detach(void)
 	return tewa_ubi_norm_err(ubi_detach());
 }
 
+static bool tewa_is_protected_mtd(const char *name)
+{
+	if (!name || !*name)
+		return true;
+
+	return !strcmp(name, "boot") || !strcmp(name, "loader") ||
+	       !strcmp(name, "image");
+}
+
+static const char *const tewa_env_keys[] = {
+	"boot_default", "boot_once", "bootcmd",
+	"ipaddr", "netmask",
+	"httpd_ipaddr", "httpd_netmask", "httpd_dhcp",
+	"httpd_dhcp_start", "httpd_dhcp_end",
+	"loadaddr", "ethaddr", "serverip",
+	NULL,
+};
+
 const struct httpd_board_ops *httpd_board_ops(void)
 {
 	static const struct httpd_board_ops ops = {
-		.ubi_partition	= TEWA_UBI_PART,
+		.ubi_partition	= BCM_UBI_PART,
+		.env_vol_name	= BCM_VOL_ENV,
+		.boot_cmd	= "bcm_boot",
+		.env_keys	= tewa_env_keys,
+		.mtd_protected	= tewa_is_protected_mtd,
+		.ubi_protected	= tewa_is_protected_vol,
 		.led		= tewa_http_led,
 		.led_busy	= tewa_http_led_busy,
 		.poll		= tewa_http_poll,
@@ -1006,6 +1177,7 @@ const struct httpd_board_ops *httpd_board_ops(void)
 		.upload_safe	= tewa_http_upload_safe,
 		.job_parse	= tewa_http_job_parse,
 		.job_run	= tewa_http_job_run,
+		.job_abort	= bcm_stock_restore_abort,
 		.boot_upload	= tewa_http_boot_upload,
 		.install_loader	= tewa_http_install_loader,
 		.install_system	= tewa_http_install_system,

@@ -1111,13 +1111,13 @@ source "drivers/net/fsl-mc/Kconfig"
 
 config BCM685XX_ETH
 	bool "Broadcom BCM685xx XRDP host-channel Ethernet"
-	depends on ARCH_BCMBCA && BCM6856
+	depends on ARCH_BCMBCA && (BCM6856 || BCM6858)
 	select PHYLIB
 	select MII
 	help
 	  Polled DM_ETH driver for Broadcom BCM685xx boards using the
-	  XRDP/SBPM/BBH host channel, internal EGPHY ports, and SGMII+
-	  2.5G external PHY.
+	  XRDP/SBPM/BBH host channel (UNIMAC/SGMII+ on BCM6856 and pure-source
+	  LPORT/XLMAC/QEGPHY + clean-room GEN4 Runner Core 0 on BCM6858).
 
 endif # NETDEVICES
 

@@ -385,19 +385,21 @@ int fs_open_custom(struct fs_file *file, const char *name)
 		return fs_json(file, 200, result_buf, false);
 	}
 	if (!strcmp(name, "/api/env")) {
-		char text[4096];
-		struct http_json j = { text, sizeof(text), 0, false };
-		const char *keys[] = {
-			"tewa_boot_default", "tewa_boot_once", "bootcmd",
-			"ipaddr", "netmask",
+		static const char *const default_keys[] = {
+			"bootcmd", "ipaddr", "netmask",
 			"httpd_ipaddr", "httpd_netmask", "httpd_dhcp",
 			"httpd_dhcp_start", "httpd_dhcp_end",
 			"loadaddr", "ethaddr", "serverip",
+			NULL,
 		};
+		const char *const *keys = (board_ops() && board_ops()->env_keys) ?
+					  board_ops()->env_keys : default_keys;
+		char text[4096];
+		struct http_json j = { text, sizeof(text), 0, false };
 		int i;
 
 		json_printf(&j, "{");
-		for (i = 0; i < ARRAY_SIZE(keys); i++) {
+		for (i = 0; keys[i]; i++) {
 			if (i) json_printf(&j, ",");
 			json_string(&j, keys[i]); json_printf(&j, ":");
 			json_string(&j, env_get(keys[i]));
@@ -692,19 +694,36 @@ static bool storage_name_valid(const char *name)
 
 static bool ubi_volume_protected(const char *name)
 {
-	static const char *const protected_vols[] = {
-		"apps", "metadata1", "metadata2",
-		"bootfs1", "rootfs1", "bootfs2", "rootfs2",
-		"data", "bob", "frwk1", "frwk2",
-	};
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(protected_vols); i++) {
-		if (!strcmp(name, protected_vols[i]))
-			return true;
-	}
+	if (board_ops() && board_ops()->ubi_protected)
+		return board_ops()->ubi_protected(name);
 
 	return false;
+}
+
+static bool mtd_partition_protected(const char *name)
+{
+	if (board_ops() && board_ops()->mtd_protected)
+		return board_ops()->mtd_protected(name);
+
+	return !strcmp(name, "boot") || !strcmp(name, "loader") ||
+	       !strcmp(name, "image");
+}
+
+static bool httpd_env_vol_exists(void)
+{
+	extern const char *env_ubi_get_vol_name(void);
+	const char *env_vol;
+
+	if (!CONFIG_IS_ENABLED(CMD_UBI))
+		return false;
+
+	env_vol = env_ubi_get_vol_name();
+	if (env_vol && ubi_volume_exists(env_vol))
+		return true;
+
+	env_vol = (board_ops() && board_ops()->env_vol_name) ?
+		  board_ops()->env_vol_name : NULL;
+	return env_vol && ubi_volume_exists(env_vol);
 }
 
 static void build_storage_catalog(void)
@@ -1078,8 +1097,7 @@ static int run_storage_job(void)
 	}
 	/* Only allow raw MTD writes on writable non-protected partitions. */
 	if (!mtd_is_partition(mtd) || !(mtd->flags & MTD_WRITEABLE) ||
-	    !strcmp(mtd->name, "boot") || !strcmp(mtd->name, "loader") ||
-	    !strcmp(mtd->name, "image")) {
+	    mtd_partition_protected(mtd->name)) {
 		puts("Refusing raw MTD write to protected target.\n");
 		ret = -EPERM;
 		goto out_put_mtd;
@@ -1228,8 +1246,7 @@ static int run_captured_job(void)
 		env_set_default(NULL, 0);
 		ret = 0;
 		if (env_save()) {
-			if (!CONFIG_IS_ENABLED(CMD_UBI) ||
-			    !ubi_volume_exists("tewa_env")) {
+			if (!httpd_env_vol_exists()) {
 				puts("Note: persistent env volume not ready; updated in RAM only.\n");
 				ret = 0;
 			} else {
@@ -1240,8 +1257,7 @@ static int run_captured_job(void)
 	case HTTP_JOB_ENV:
 		ret = env_set(env_key, env_value[0] ? env_value : NULL);
 		if (!ret && env_save()) {
-			if (!CONFIG_IS_ENABLED(CMD_UBI) ||
-			    !ubi_volume_exists("tewa_env")) {
+			if (!httpd_env_vol_exists()) {
 				puts("Note: persistent env volume not ready; updated in RAM only.\n");
 				ret = 0;
 			} else {
@@ -1275,8 +1291,12 @@ static int run_action(void)
 {
 	ulong load_addr;
 
-	if (!strcmp(action_buf, "boot-production"))
-		return run_command("tewa_boot", 0);
+	if (!strcmp(action_buf, "boot-production")) {
+		const char *cmd = (board_ops() && board_ops()->boot_cmd) ?
+				  board_ops()->boot_cmd : env_get("bootcmd");
+
+		return cmd && *cmd ? run_command(cmd, 0) : CMD_RET_FAILURE;
+	}
 
 	if (!strcmp(action_buf, "boot-upload")) {
 		load_addr = env_get_ulong("loadaddr", 16, CONFIG_SYS_LOAD_ADDR);
