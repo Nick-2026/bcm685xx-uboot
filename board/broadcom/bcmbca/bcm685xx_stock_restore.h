@@ -20,6 +20,13 @@
 #define BCM_STOCK_RESTORE_HDR_SIZE	0x00200000U	/* 2 MiB loader / cferom */
 #define BCM_STOCK_RESTORE_CHUNK_MAX	0x00800000U	/* 8 MiB max chunk */
 
+struct mtd_info;
+
+struct mtd_info *bcm_whole_nand_mtd(void);
+int bcm_mtd_write_verify_peb(struct mtd_info *mtd, u64 offset,
+			     const u8 *data, u8 *verify_buf,
+			     void (*service)(void));
+
 int bcm_stock_restore_get_bounds(u64 *start_out, u64 *end_out,
 				 u64 *flash_size_out);
 int bcm_stock_restore_prepare(const void *hdr_data, size_t hdr_size,

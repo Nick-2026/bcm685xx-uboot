@@ -370,6 +370,14 @@ button.mini:hover:not(:disabled){border-color:rgba(var(--primary-rgb),.45)}
 </div>
 <div class="card-main">
 <div class="sysinfo" id="factoryStatus">正在读取 factory 卷状态…</div>
+<div class="i w" id="hgFacSpaceWarn" hidden>
+<strong>HG5382A3 空间提示：当前 164 MiB 分区无空闲块</strong>
+<div>请先在下方导出原厂 <code>loader + factory</code> 备份并保存到电脑，然后前往「UBI 管理」执行一次<strong>安全重建 UBI</strong>（会保留原厂 <code>factory</code> MTD 分区并释放 ~128 MiB），再回到本页上传 64 KiB <code>factory.bin</code>，最后再次执行「安全重建 UBI 并扩容至 253 MiB」。</div>
+</div>
+<div class="i ok" id="hgFacExpandTip" hidden>
+<strong>Factory 已就绪：可前往「UBI 管理」一键扩容至 253 MiB</strong>
+<div>当前仍处于 164 MiB 兼容布局，前往「UBI 管理」点击「安全重建 UBI 并扩容至 253 MiB」即可自动清理原厂 <code>ipg</code>/<code>factory</code> 分区并获得完整 ~214 MiB 可用空间。</div>
+</div>
 <div class="status-grid" id="factoryGrid">
 <div class="stat-card"><div class="stat-label">基准 MAC</div><div class="stat-val" id="facMac">—</div><div class="stat-sub" id="facMacSub">0x1000 (mac-base)</div></div>
 <div class="stat-card"><div class="stat-label">GPON SN / Board ID</div><div class="stat-val" id="facGpon">—</div><div class="stat-sub" id="facBoardSub">0x1020 / 0x1070</div></div>
@@ -768,7 +776,7 @@ function renderDevice(d){
  text('rebuildCleanLine','一键清理释放：原厂系统卷（'+[...STOCK_OS_VOLS].join('、')+'）及旧第三方卷 → 将剩余全部闪存空间释放给 OpenWrt');
  text('facFootMacNote','若 '+envVol+' 中未设置 ethaddr，定制 U-Boot 会自动从 factory 读取本机原厂 MAC');
  if(d.board_id==='fiberhome-hg5382a3'){
-  text('facGenCmd','bcm685xx-factory build \\\n  --loader loader-main.bin --oem-factory factory-main.bin \\\n  -o factory.bin');
+  text('facGenCmd','bcm685xx-factory build --board fiberhome-hg5382a3 \\\n  --loader loader-main.bin --oem-factory factory-main.bin \\\n  -o factory.bin');
  }else if(d.board_id==='sony-g3000t'){
   text('facGenCmd','bcm685xx-factory build --board sony-g3000t \\\n  --cferom cferom-main.bin -o factory.bin');
  }else{
@@ -874,9 +882,20 @@ function renderDevice(d){
  setStat('facBob',facValid&&d.factory_bob_chip?esc(d.factory_bob_chip):'—',facValid&&d.factory_bob_fcsn?('FCSN: '+d.factory_bob_fcsn):'0x1130 / 0x1150');
  setStat('facBlobs',facValid?(bytes(d.factory_bosa_cal_len||0)+' / '+bytes(d.factory_scratchpad_len||0)):'—','BOSA 光学校准 / Broadcom PSP');
  el('btnDownloadFactory').dataset.locked=facPres?'0':'1';
+ const isHg164=d.board_id==='fiberhome-hg5382a3'&&d.hg_layout_expanded===false;
+ el('hgFacSpaceWarn').hidden=!(isHg164&&!facValid&&typeof d.ubi_free_bytes==='number'&&d.ubi_free_bytes<126976);
+ el('hgFacExpandTip').hidden=!(isHg164&&facValid);
 
  const freeOk=typeof d.ubi_free_bytes==='number';
- setStat('stUbiFree',freeOk?bytes(d.ubi_free_bytes):'—','MTD 分区：'+ubiPart);
+ const hgLayoutNote=(d.board_id==='fiberhome-hg5382a3'&&d.hg_layout_expanded!==undefined)
+  ?(d.hg_layout_expanded?' · 253 MiB 统一大分区':' · 164 MiB 兼容布局（导入 factory 后重建可扩容至 253 MiB）')
+  :'';
+ setStat('stUbiFree',freeOk?bytes(d.ubi_free_bytes):'—','MTD 分区：'+ubiPart+hgLayoutNote);
+ if(d.board_id==='fiberhome-hg5382a3'&&d.hg_layout_expanded===false){
+  text('rebuildButton',facValid?'安全重建 UBI 并扩容至 253 MiB':'安全重建 UBI（先释放 164 MiB 空间，保留原厂 factory）');
+ }else{
+  text('rebuildButton','安全重建 UBI（释放全盘空间）');
+ }
 
  document.querySelectorAll('#modeGrid .mode-btn').forEach(btn=>{
   const active=btn.dataset.bootMode===effectiveMode;
@@ -889,7 +908,7 @@ function renderDevice(d){
 
  text('fwStatus','owrt 卷状态：'+(d.owrt_present?'已安装（'+bytes(d.owrt_size)+'）':'未安装')+' · rootfs_data：'+(d.rootfs_data_present?'已就绪（'+bytes(d.rootfs_data_size)+'）':'刷入固件后自动创建')+' · '+ubiPart+' 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
  text('ubootStatus',ubootVol+' 卷状态：'+(ubootPres?'已持久化（'+bytes(ubootSz)+'）':'未持久化')+' · '+ubiPart+' UBI 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
- text('ubiSummary','UBI 分区：'+ubiPart+' · 当前卷数：'+ubiTargets().length+'（核心锁定 '+ubiTargets().filter(v=>CORE_LOCKED.has(v.name)).length+' 个，原厂系统卷 '+ubiTargets().filter(v=>STOCK_OS_VOLS.has(v.name)).length+' 个） · 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
+ text('ubiSummary','UBI 分区：'+ubiPart+hgLayoutNote+' · 当前卷数：'+ubiTargets().length+'（核心锁定 '+ubiTargets().filter(v=>CORE_LOCKED.has(v.name)).length+' 个，原厂系统卷 '+ubiTargets().filter(v=>STOCK_OS_VOLS.has(v.name)).length+' 个） · 剩余空间：'+(freeOk?bytes(d.ubi_free_bytes):'—'));
  controls();
 }
 /* ── 两步上传确认（先上传 → 确认执行） ── */

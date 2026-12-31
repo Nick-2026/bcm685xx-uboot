@@ -942,6 +942,8 @@ int add_mtd_partitions_of(struct mtd_info *master)
 		part.ecclayout = master->ecclayout;
 
 		board_mtd_fixup_of_part(master, &part);
+		if (!part.size)
+			continue;
 
 		slave = allocate_partition(master, &part, i++, 0);
 		if (IS_ERR(slave))

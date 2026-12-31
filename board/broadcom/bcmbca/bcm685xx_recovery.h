@@ -121,6 +121,9 @@ struct tewa_factory_info;
 #define HG5382A3_LED_WAN		TEWA_BCLED(14)	/* pin 59 (INTERNET) */
 
 void hg5382a3_bca_leds_init(void);
+bool hg5382a3_is_expanded(void);
+void hg5382a3_invalidate_layout_cache(void);
+int hg5382a3_expand_to_253m(void (*service)(void));
 #else
 /* Verified TEWA-1108V front-panel LEDs (&gpio0), 2.5G PHY RST (GPIO 23), MDIO5, Reset (GPIO 82) */
 #define TEWA_GPIO_LED_VOIP1		2U

@@ -1,4 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+> 🌐 Language: **English** | [简体中文](README.bcm685xx.zh-CN.md)
+
 # bcm685xx-uboot — U-Boot 2026.07 for Broadcom BCM685xx
 
 Custom second-stage U-Boot 2026.07 tree for **Broadcom BCM685xx** optical

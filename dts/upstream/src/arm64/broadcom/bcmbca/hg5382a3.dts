@@ -111,9 +111,28 @@
 			read-only;
 		};
 
+		/*
+		 * Default to stock-safe 164 MiB 'image' + 'ipg' + 'factory' so
+		 * first boot on untouched OEM NAND attaches cleanly without
+		 * scanning ubi1 ('ipg', different image_seq). Once loader uEnv
+		 * carries the 3-part 253 MiB mtdparts, board_mtd_fixup_of_part()
+		 * expands 'image' to full 253 MiB and hides 'ipg'/'factory'.
+		 */
 		partition@200000 {
 			label = "image";
-			reg = <0x200000 0xfd00000>;
+			reg = <0x200000 0xa400000>;
+		};
+
+		partition@a600000 {
+			label = "ipg";
+			reg = <0xa600000 0x5700000>;
+			read-only;
+		};
+
+		partition@fd00000 {
+			label = "factory";
+			reg = <0xfd00000 0x200000>;
+			read-only;
 		};
 	};
 };

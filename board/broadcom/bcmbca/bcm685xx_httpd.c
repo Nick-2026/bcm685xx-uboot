@@ -157,16 +157,24 @@ static void tewa_http_info(struct http_json *json)
 	mode_str = tewa_mode_string(ubi_ready);
 
 #ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
-	json_printf(json, ",\"board_id\":\"fiberhome-hg5382a3\",\"board_name\":\"FiberHome HG5382A3\"");
-	json_printf(json, ",\"soc\":\"BCM68560_B1\",\"boot_cmd\":\"bcm_boot\"");
-	json_printf(json, ",\"led_count\":8,\"supports_rebuild\":true,\"supports_dualboot_stock\":false");
-	json_printf(json, ",\"supports_return_to_stock\":true,\"supports_stock_direct\":false,\"supports_uboot_update\":true");
-	json_printf(json, ",\"stock_os_vols\":[\"rootfs1\",\"rootfs2\",\"felix1\",\"felix2\"]");
-	json_printf(json, ",\"stock_restore_vols\":[{\"name\":\"rootfs1\",\"vol_id\":4,\"desc\":\"原厂主根文件系统\"},{\"name\":\"felix1\",\"vol_id\":7,\"desc\":\"原厂应用卷 1\"},{\"name\":\"rootfs2\",\"vol_id\":6,\"desc\":\"原厂备槽根文件系统\"},{\"name\":\"felix2\",\"vol_id\":8,\"desc\":\"原厂应用卷 2\"}]");
-	json_printf(json, ",\"factory_backup_targets\":[\"loader\"]");
-	json_printf(json, ",\"stock_backup_targets\":[\"loader\",\"bootfs1\",\"rootfs1\",\"felix1\"]");
-	json_printf(json, ",\"project_version\":");
-	json_string(json, "FiberHome HG5382A3 U-Boot 2026.07");
+	{
+		bool expanded = hg5382a3_is_expanded();
+
+		json_printf(json, ",\"board_id\":\"fiberhome-hg5382a3\",\"board_name\":\"FiberHome HG5382A3\"");
+		json_printf(json, ",\"soc\":\"BCM68560_B1\",\"boot_cmd\":\"bcm_boot\"");
+		json_printf(json, ",\"led_count\":8,\"supports_rebuild\":true,\"supports_dualboot_stock\":false");
+		json_printf(json, ",\"supports_return_to_stock\":true,\"supports_stock_direct\":false,\"supports_uboot_update\":true");
+		json_printf(json, ",\"hg_layout_expanded\":%s", expanded ? "true" : "false");
+		json_printf(json, ",\"stock_os_vols\":[\"rootfs1\",\"rootfs2\",\"felix1\",\"felix2\"]");
+		json_printf(json, ",\"stock_restore_vols\":[{\"name\":\"rootfs1\",\"vol_id\":4,\"desc\":\"原厂主根文件系统\"},{\"name\":\"felix1\",\"vol_id\":7,\"desc\":\"原厂应用卷 1\"},{\"name\":\"rootfs2\",\"vol_id\":6,\"desc\":\"原厂备槽根文件系统\"},{\"name\":\"felix2\",\"vol_id\":8,\"desc\":\"原厂应用卷 2\"}]");
+		json_printf(json, ",\"factory_backup_targets\":%s",
+			    expanded ? "[\"loader\"]" : "[\"loader\",\"factory\"]");
+		json_printf(json, ",\"stock_backup_targets\":%s",
+			    expanded ? "[\"loader\",\"bootfs1\",\"rootfs1\",\"felix1\"]"
+				     : "[\"loader\",\"factory\",\"bootfs1\",\"rootfs1\",\"felix1\",\"ipg\"]");
+		json_printf(json, ",\"project_version\":");
+		json_string(json, "FiberHome HG5382A3 U-Boot 2026.07");
+	}
 #else
 	json_printf(json, ",\"board_id\":\"tewa-1108v\",\"board_name\":\"TEWA-1108V\"");
 	json_printf(json, ",\"soc\":\"BCM68560_B1\",\"boot_cmd\":\"bcm_boot\"");
@@ -187,7 +195,13 @@ static void tewa_http_info(struct http_json *json)
 	json_string(json, mode_vol);
 	json_printf(json, ",\"uboot_vol\":");
 	json_string(json, uboot_vol);
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	json_printf(json, ",\"protected_mtds\":%s",
+		    hg5382a3_is_expanded() ? "[\"boot\",\"loader\",\"image\"]"
+					   : "[\"boot\",\"loader\",\"image\",\"ipg\",\"factory\"]");
+#else
 	json_printf(json, ",\"protected_mtds\":[\"boot\",\"loader\",\"image\"]");
+#endif
 	json_printf(json, ",\"protected_vols\":[\"metadata1\",\"metadata2\",\"bootfs1\",\"bootfs2\",");
 	json_string(json, uboot_vol);
 	json_printf(json, ",");
@@ -1148,7 +1162,8 @@ static bool tewa_is_protected_mtd(const char *name)
 		return true;
 
 	return !strcmp(name, "boot") || !strcmp(name, "loader") ||
-	       !strcmp(name, "image");
+	       !strcmp(name, "image") || !strcmp(name, "ipg") ||
+	       !strcmp(name, "factory");
 }
 
 static const char *const tewa_env_keys[] = {

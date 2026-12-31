@@ -58,7 +58,7 @@ static inline void bcm_restore_kick(void (*service)(void))
 		service();
 }
 
-static struct mtd_info *bcm_whole_nand_mtd(void)
+struct mtd_info *bcm_whole_nand_mtd(void)
 {
 	struct mtd_info *mtd, *best = NULL;
 
@@ -90,9 +90,9 @@ static bool bcm_page_is_all_ff(const u8 *buf, size_t len)
  * skip-empty-pages semantics so Broadcom brcmnand never writes ECC onto empty
  * UBIFS/JFFS2 pages), and verify full-block readback byte-for-byte.
  */
-static int bcm_mtd_write_verify_peb(struct mtd_info *mtd, u64 offset,
-				    const u8 *data, u8 *verify_buf,
-				    void (*service)(void))
+int bcm_mtd_write_verify_peb(struct mtd_info *mtd, u64 offset,
+			     const u8 *data, u8 *verify_buf,
+			     void (*service)(void))
 {
 	struct erase_info ei;
 	size_t p, retlen;
@@ -540,6 +540,9 @@ int bcm_stock_restore_commit(void (*service)(void))
 		goto out_free;
 	}
 	puts("Stock loader uEnv (PEB 5 & PEB 2) committed & readback verified!\n");
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	hg5382a3_invalidate_layout_cache();
+#endif
 out_free:
 	free(verify);
 #else

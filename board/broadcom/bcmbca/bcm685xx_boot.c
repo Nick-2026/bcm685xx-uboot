@@ -7,9 +7,12 @@
 #include <autoboot.h>
 #include <command.h>
 #include <env.h>
+#include <fdt_support.h>
 #include <image.h>
 #include <malloc.h>
 #include <mapmem.h>
+#include <memalign.h>
+#include <mtd.h>
 #include <net.h>
 #include <net/httpd.h>
 #include <stdio.h>
@@ -24,10 +27,14 @@
 #include <linux/delay.h>
 #include <linux/errno.h>
 #include <linux/kernel.h>
+#include <linux/libfdt.h>
+#include <linux/mtd/mtd.h>
+#include <linux/mtd/partitions.h>
 #include <linux/string.h>
 
 #include "bcm685xx_factory.h"
 #include "bcm685xx_recovery.h"
+#include "bcm685xx_stock_restore.h"
 
 DECLARE_GLOBAL_DATA_PTR;
 
@@ -884,12 +891,24 @@ int tewa_factory_read_info(struct tewa_factory_info *out)
 	return 0;
 }
 
+static bool tewa_ethaddr_needs_factory(const char *cur)
+{
+	if (!cur || !*cur)
+		return true;
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	/* FiberHome stock loader uEnv ships with this placeholder MAC on every unit. */
+	if (!strcasecmp(cur, "6c:9e:7c:00:00:01"))
+		return true;
+#endif
+	return false;
+}
+
 int tewa_factory_apply_mac(void)
 {
 	struct tewa_factory_info info;
 	const char *cur = env_get("ethaddr");
 
-	if (cur && *cur)
+	if (!tewa_ethaddr_needs_factory(cur))
 		return 0;
 
 	if (tewa_factory_read_info(&info) || !info.valid || !info.has_mac)
@@ -911,7 +930,7 @@ int tewa_factory_flash(const void *data, size_t size, void (*service)(void))
 
 	ret = tewa_factory_validate(data, size, &info);
 	if (ret) {
-		printf("Invalid TEWA-1108V factory image (expected 65536 B with valid TEWA1108VFAC header & CRC32, err=%d).\n",
+		printf("Invalid BCM685xx factory image (expected 65536 B with valid TEWA1108VFAC header & CRC32, err=%d).\n",
 		       ret);
 		return ret;
 	}
@@ -943,6 +962,10 @@ int tewa_factory_flash(const void *data, size_t size, void (*service)(void))
 	if (ret) {
 		printf("Failed to create staging volume '%s' (%d).\n",
 		       stage_name, ret);
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+		if (ret == -ENOSPC && !hg5382a3_is_expanded())
+			puts("Hint: run 'UBI Rebuild' first (preserves raw 'factory' MTD until factory.bin is imported), then re-upload factory.bin.\n");
+#endif
 		return ret;
 	}
 	if (service)
@@ -982,7 +1005,7 @@ int tewa_factory_flash(const void *data, size_t size, void (*service)(void))
 	if (ret)
 		return ret;
 
-	if (info.has_mac && !env_get("ethaddr")) {
+	if (info.has_mac && tewa_ethaddr_needs_factory(env_get("ethaddr"))) {
 		env_set("ethaddr", info.mac_str);
 		if (ubi_volume_exists(bcm_vol_env()) &&
 		    ubi_volume_exists(bcm_vol_env_r()))
@@ -995,8 +1018,610 @@ int tewa_factory_flash(const void *data, size_t size, void (*service)(void))
 	       info.gpon_sn[0] ? info.gpon_sn : "-",
 	       info.bob_chiptype[0] ? info.bob_chiptype : "-");
 
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	if (!hg5382a3_is_expanded())
+		puts("HG5382A3: factory verified! Run 'UBI Rebuild' next to erase stock ipg/factory and expand image from 164 MiB to full 253 MiB.\n");
+#endif
+
 	return 0;
 }
+
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+/*
+ * FiberHome HG5382A3 auto-adaptive 164 MiB (stock 4-part) <-> 253 MiB (3-part)
+ * NAND layout engine.
+ *
+ * Stock HG5382A3 splits 256 MiB NAND into loader(2M) + image(164M, ubi0) +
+ * ipg(87M, ubi1 with a DIFFERENT UBI image_seq!) + factory(2M, JFFS2) + BBT(1M).
+ * If custom U-Boot or Linux maps 253 MiB before ipg is erased, UBI attach fails
+ * with "bad image sequence number" on PEB 1312. Conversely, if rootfs_data grows
+ * past 1312 PEBs while loader still holds stock 164 MiB mtdparts, OEM U-Boot
+ * hits "vtbl_check: too large reserved_pebs" on the next reboot.
+ *
+ * Solution: read live loader PEB 2 (fallback PEB 5) uEnv `mtdparts`:
+ *   - Stock 4-part (164 MiB): expose loader/image(164M)/ipg(RO)/factory(RO) in
+ *     both U-Boot and Linux FDT (ft_board_setup).
+ *   - Expanded 3-part (253 MiB, 2 commas so OEM U-Boot 0x100a2d4 preserves it):
+ *     expose unified loader(2M) + image(253M..full NAND - 3M) in U-Boot & Linux.
+ */
+#define HG_NAND_LOADER_SIZE		0x00200000ULL
+#define HG_NAND_IMAGE_OFF		0x00200000ULL
+#define HG_NAND_IMAGE_STOCK_SIZE	0x0a400000ULL	/* 164 MiB (1312 PEBs) */
+#define HG_NAND_IMAGE_MIN_EXP_SIZE	0x0fd00000ULL	/* 253 MiB (2024 PEBs) */
+#define HG_NAND_IPG_OFF			0x0a600000ULL
+#define HG_NAND_IPG_SIZE		0x05700000ULL	/* 87 MiB (696 PEBs) */
+#define HG_NAND_FACTORY_OFF		0x0fd00000ULL
+#define HG_NAND_FACTORY_SIZE		0x00200000ULL	/* 2 MiB (16 PEBs) */
+#define HG_NAND_TAIL_BBT_SIZE		0x00100000ULL	/* 1 MiB (8 PEBs) */
+
+#define HG_PEB_SIZE			0x00020000U
+#define HG_PAGE_SIZE			0x00000800U
+#define HG_UENV_MAGIC			0x75456e76U	/* "uEnv" */
+#define HG_UENV_ENV_SIZE		0x00004000U
+#define HG_UENV_DATA_SIZE		(HG_UENV_ENV_SIZE - 4U)
+#define HG_UENV_RECORD_SIZE		(12U + HG_UENV_DATA_SIZE)
+#define HG_UENV_MAX_ACTIVE		8184U
+#define HG_PEB2_OFF			0x00040000U
+#define HG_PEB5_OFF			0x000a0000U
+#define HG_UENV0_OFF			0x00040000U
+#define HG_UENV1_OFF			0x000b5000U
+#define HG_UENV1_REL_PEB5		(HG_UENV1_OFF - HG_PEB5_OFF)
+
+#define HG_SPL1_OFF			0x00000000U
+#define HG_MCB1_OFF			0x00045000U
+#define HG_SPL2_OFF			0x0004a000U
+#define HG_MCB2_OFF			0x000b0000U
+#define HG_MCB3_OFF			0x000ba000U
+#define HG_SPL3_OFF			0x000bf000U
+#define HG_MCB_MAGIC			0x00cb00cbU
+#define HG_SPL_MAGIC			0x0002ce92U
+
+static int hg_expanded_cache = -1;
+
+static bool hg_uenv_record_crc_ok(const u8 *rec)
+{
+	u32 magic = get_unaligned_le32(rec);
+	u32 esize = get_unaligned_le32(rec + 4U);
+	u32 stored = get_unaligned_le32(rec + 8U);
+	u32 calc;
+
+	if (magic != HG_UENV_MAGIC || esize != HG_UENV_ENV_SIZE)
+		return false;
+
+	calc = crc32_no_comp(0xffffffffU, rec + 12U, HG_UENV_DATA_SIZE) ^
+	       0xffffffffU;
+	return calc == stored;
+}
+
+static bool hg_mtdparts_val_is_expanded(const char *val)
+{
+	const char *p, *img_tag, *num_start;
+	unsigned int commas = 0;
+	unsigned long long img_sz;
+
+	if (!val || !*val)
+		return false;
+
+	/* OEM U-Boot 0x100a2d4 preserves mtdparts only when comma count > 1 (>= 2). */
+	for (p = val; *p; p++) {
+		if (*p == ',')
+			commas++;
+	}
+	if (commas < 2U)
+		return false;
+
+	img_tag = strstr(val, "@2097152(image)");
+	if (!img_tag)
+		return false;
+
+	num_start = img_tag;
+	while (num_start > val && num_start[-1] >= '0' && num_start[-1] <= '9')
+		num_start--;
+	if (num_start == img_tag)
+		return false;
+
+	img_sz = simple_strtoull(num_start, NULL, 10);
+	return img_sz >= HG_NAND_IMAGE_MIN_EXP_SIZE;
+}
+
+static bool hg_uenv_record_is_expanded(const u8 *rec)
+{
+	const char *payload = (const char *)(rec + 12U);
+	size_t pos = 0;
+
+	if (!hg_uenv_record_crc_ok(rec))
+		return false;
+
+	while (pos < HG_UENV_DATA_SIZE && payload[pos] != '\0') {
+		size_t len = strnlen(payload + pos, HG_UENV_DATA_SIZE - pos);
+
+		if (len == HG_UENV_DATA_SIZE - pos)
+			break;
+		if (!strncmp(payload + pos, "mtdparts=", 9))
+			return hg_mtdparts_val_is_expanded(payload + pos + 9);
+		pos += len + 1U;
+	}
+
+	return false;
+}
+
+static bool hg5382a3_loader_is_expanded_mtd(struct mtd_info *master)
+{
+	static const u64 offs[2] = { HG_UENV0_OFF, HG_UENV1_OFF };
+	u8 *buf;
+	int i;
+
+	if (hg_expanded_cache >= 0)
+		return hg_expanded_cache == 1;
+
+	if (!master || master->type != MTD_NANDFLASH ||
+	    master->size < HG_NAND_LOADER_SIZE)
+		return false;
+
+	buf = malloc_cache_aligned(HG_UENV_RECORD_SIZE);
+	if (!buf)
+		return false;
+
+	for (i = 0; i < 2; i++) {
+		size_t retlen = 0;
+		int ret = mtd_read(master, offs[i], HG_UENV_RECORD_SIZE,
+				   &retlen, buf);
+
+		if (ret == -EUCLEAN && retlen == HG_UENV_RECORD_SIZE)
+			ret = 0;
+		if (!ret && retlen == HG_UENV_RECORD_SIZE &&
+		    hg_uenv_record_crc_ok(buf)) {
+			bool exp = hg_uenv_record_is_expanded(buf);
+
+			hg_expanded_cache = exp ? 1 : 0;
+			free(buf);
+			return exp;
+		}
+	}
+
+	free(buf);
+	hg_expanded_cache = 0;
+	return false;
+}
+
+void hg5382a3_invalidate_layout_cache(void)
+{
+	hg_expanded_cache = -1;
+}
+
+bool hg5382a3_is_expanded(void)
+{
+	struct mtd_info *master;
+	bool exp;
+
+	if (hg_expanded_cache >= 0)
+		return hg_expanded_cache == 1;
+
+	master = bcm_whole_nand_mtd();
+	if (IS_ERR(master))
+		return false;
+
+	exp = hg5382a3_loader_is_expanded_mtd(master);
+	put_mtd_device(master);
+	return exp;
+}
+
+void board_mtd_fixup_of_part(struct mtd_info *master,
+			     struct mtd_partition *part)
+{
+	if (!master || !part || !part->name)
+		return;
+	if (master->type != MTD_NANDFLASH)
+		return;
+	if (master->size <= HG_NAND_IMAGE_OFF + HG_NAND_TAIL_BBT_SIZE)
+		return;
+
+	if (!hg5382a3_loader_is_expanded_mtd(master))
+		return;
+
+	if (!strcmp(part->name, TEWA_UBI_PART) &&
+	    part->offset == HG_NAND_IMAGE_OFF) {
+		part->size = master->size - HG_NAND_IMAGE_OFF -
+			     HG_NAND_TAIL_BBT_SIZE;
+	} else if (!strcmp(part->name, "ipg") ||
+		   !strcmp(part->name, "factory")) {
+		part->size = 0;
+	}
+}
+
+static int hg_verify_loader_siblings(const u8 *loader)
+{
+	static const struct {
+		const char *name;
+		u32 off;
+		u32 magic;
+	} checks[] = {
+		{ "SPL1", HG_SPL1_OFF, HG_SPL_MAGIC },
+		{ "MCB1", HG_MCB1_OFF, HG_MCB_MAGIC },
+		{ "SPL2", HG_SPL2_OFF, HG_SPL_MAGIC },
+		{ "MCB2", HG_MCB2_OFF, HG_MCB_MAGIC },
+		{ "MCB3", HG_MCB3_OFF, HG_MCB_MAGIC },
+		{ "SPL3", HG_SPL3_OFF, HG_SPL_MAGIC },
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(checks); i++) {
+		u32 got = get_unaligned_le32(loader + checks[i].off);
+
+		if (got != checks[i].magic) {
+			printf("Loader sibling check failed: %s@0x%06x=0x%08x (expected 0x%08x).\n",
+			       checks[i].name, checks[i].off, got,
+			       checks[i].magic);
+			return -EINVAL;
+		}
+	}
+	return 0;
+}
+
+static int hg_uenv_build_expanded(const u8 *old_rec, u64 flash_size,
+				  u8 *new_rec, u32 *new_crc_out)
+{
+	const char *src = (const char *)(old_rec + 12U);
+	char mtdparts_kv[160];
+	static const char mtdids_kv[] = "mtdids=nand0=brcmnand.0";
+	u8 *dst;
+	size_t src_pos = 0, dst_pos = 0;
+	u64 img_sz, rsvd_off;
+	u32 crc;
+
+	if (!hg_uenv_record_crc_ok(old_rec))
+		return -EINVAL;
+	if (flash_size <= HG_NAND_IMAGE_OFF + HG_NAND_TAIL_BBT_SIZE)
+		return -EINVAL;
+
+	img_sz = flash_size - HG_NAND_IMAGE_OFF - HG_NAND_TAIL_BBT_SIZE;
+	rsvd_off = flash_size - HG_NAND_TAIL_BBT_SIZE;
+	snprintf(mtdparts_kv, sizeof(mtdparts_kv),
+		 "mtdparts=brcmnand.0:2097152(loader),%llu@2097152(image),%llu@%llu(rsvd)",
+		 (unsigned long long)img_sz,
+		 (unsigned long long)HG_NAND_TAIL_BBT_SIZE,
+		 (unsigned long long)rsvd_off);
+
+	memset(new_rec, 0, HG_UENV_RECORD_SIZE);
+	dst = new_rec + 12U;
+
+	while (src_pos < HG_UENV_DATA_SIZE && src[src_pos] != '\0') {
+		size_t len = strnlen(src + src_pos, HG_UENV_DATA_SIZE - src_pos);
+
+		if (len == HG_UENV_DATA_SIZE - src_pos)
+			return -EINVAL;
+
+		if (strncmp(src + src_pos, "mtdids=", 7) &&
+		    strncmp(src + src_pos, "mtdparts=", 9)) {
+			if (dst_pos + len + 2U >= HG_UENV_MAX_ACTIVE)
+				return -ENOSPC;
+			memcpy(dst + dst_pos, src + src_pos, len + 1U);
+			dst_pos += len + 1U;
+		}
+		src_pos += len + 1U;
+	}
+
+	if (dst_pos + sizeof(mtdids_kv) + strlen(mtdparts_kv) + 2U >=
+	    HG_UENV_MAX_ACTIVE)
+		return -ENOSPC;
+
+	memcpy(dst + dst_pos, mtdids_kv, sizeof(mtdids_kv));
+	dst_pos += sizeof(mtdids_kv);
+	memcpy(dst + dst_pos, mtdparts_kv, strlen(mtdparts_kv) + 1U);
+	dst_pos += strlen(mtdparts_kv) + 1U;
+	dst[dst_pos] = '\0';
+
+	crc = crc32_no_comp(0xffffffffU, dst, HG_UENV_DATA_SIZE) ^ 0xffffffffU;
+	put_unaligned_le32(HG_UENV_MAGIC, new_rec);
+	put_unaligned_le32(HG_UENV_ENV_SIZE, new_rec + 4U);
+	put_unaligned_le32(crc, new_rec + 8U);
+
+	if (!hg_uenv_record_is_expanded(new_rec))
+		return -EINVAL;
+	if (new_crc_out)
+		*new_crc_out = crc;
+	return 0;
+}
+
+int hg5382a3_expand_to_253m(void (*service)(void))
+{
+	struct tewa_factory_info fac;
+	struct mtd_info *master;
+	u8 *loader = NULL, *peb5 = NULL, *peb2 = NULL;
+	u8 *new_rec = NULL, *verify = NULL;
+	u64 erase_end, off;
+	u32 old_crc, new_crc = 0;
+	unsigned int erased = 0, bad_skipped = 0;
+	size_t retlen;
+	int ret;
+
+	if (hg5382a3_is_expanded())
+		return 0;
+
+	if (tewa_factory_read_info(&fac) || !fac.valid) {
+		puts("Refusing 253 MiB expansion: valid static 'factory' UBI volume is required before erasing raw factory MTD.\n");
+		return -EPERM;
+	}
+
+	master = bcm_whole_nand_mtd();
+	if (IS_ERR(master))
+		return PTR_ERR(master);
+
+	if (master->erasesize != HG_PEB_SIZE ||
+	    master->writesize != HG_PAGE_SIZE ||
+	    master->size < HG_NAND_IMAGE_OFF + HG_NAND_IMAGE_MIN_EXP_SIZE +
+			   HG_NAND_TAIL_BBT_SIZE) {
+		puts("Unsupported NAND geometry for HG5382A3 253 MiB expansion.\n");
+		ret = -EINVAL;
+		goto out_put;
+	}
+
+	if (mtd_block_isbad(master, HG_PEB5_OFF) > 0 ||
+	    mtd_block_isbad(master, HG_PEB2_OFF) > 0) {
+		puts("Refusing 253 MiB expansion: loader PEB 2 or PEB 5 is marked bad.\n");
+		ret = -EIO;
+		goto out_put;
+	}
+
+	loader = malloc_cache_aligned(HG_NAND_LOADER_SIZE);
+	peb5 = malloc_cache_aligned(HG_PEB_SIZE);
+	peb2 = malloc_cache_aligned(HG_PEB_SIZE);
+	new_rec = malloc_cache_aligned(HG_UENV_RECORD_SIZE);
+	verify = malloc_cache_aligned(HG_PEB_SIZE);
+	if (!loader || !peb5 || !peb2 || !new_rec || !verify) {
+		ret = -ENOMEM;
+		goto out_free;
+	}
+
+	for (off = 0; off < HG_NAND_LOADER_SIZE; off += master->erasesize) {
+		if (service)
+			service();
+		if (mtd_block_isbad(master, off) > 0) {
+			ret = -EIO;
+			goto out_free;
+		}
+		retlen = 0;
+		ret = mtd_read(master, off, master->erasesize, &retlen,
+			       loader + off);
+		if (ret == -EUCLEAN && retlen == master->erasesize)
+			ret = 0;
+		if (ret || retlen != master->erasesize) {
+			ret = ret ? ret : -EIO;
+			goto out_free;
+		}
+	}
+
+	ret = hg_verify_loader_siblings(loader);
+	if (ret)
+		goto out_free;
+	if (!hg_uenv_record_crc_ok(loader + HG_UENV0_OFF) ||
+	    !hg_uenv_record_crc_ok(loader + HG_UENV1_OFF)) {
+		puts("Loader uEnv copy 0 or copy 1 CRC invalid; aborting expansion.\n");
+		ret = -EINVAL;
+		goto out_free;
+	}
+
+	old_crc = get_unaligned_le32(loader + HG_UENV0_OFF + 8U);
+	ret = hg_uenv_build_expanded(loader + HG_UENV0_OFF, master->size,
+				     new_rec, &new_crc);
+	if (ret) {
+		printf("Failed to build expanded 3-part uEnv (%d).\n", ret);
+		goto out_free;
+	}
+
+	memcpy(peb5, loader + HG_PEB5_OFF, HG_PEB_SIZE);
+	memcpy(peb5 + HG_UENV1_REL_PEB5, new_rec, HG_UENV_RECORD_SIZE);
+	memcpy(peb2, loader + HG_PEB2_OFF, HG_PEB_SIZE);
+	memcpy(peb2, new_rec, HG_UENV_RECORD_SIZE);
+
+	/* Strict RAM self-check: SPL/MCB bytes outside uEnv must stay identical. */
+	if (memcmp(peb2 + HG_UENV_RECORD_SIZE,
+		   loader + HG_PEB2_OFF + HG_UENV_RECORD_SIZE,
+		   HG_PEB_SIZE - HG_UENV_RECORD_SIZE) ||
+	    memcmp(peb5, loader + HG_PEB5_OFF, HG_UENV1_REL_PEB5) ||
+	    memcmp(peb5 + HG_UENV1_REL_PEB5 + HG_UENV_RECORD_SIZE,
+		   loader + HG_PEB5_OFF + HG_UENV1_REL_PEB5 + HG_UENV_RECORD_SIZE,
+		   HG_PEB_SIZE - HG_UENV1_REL_PEB5 - HG_UENV_RECORD_SIZE)) {
+		puts("Internal error: PEB 2/5 sibling region mismatch.\n");
+		ret = -EINVAL;
+		goto out_free;
+	}
+
+	/*
+	 * Power-cut safe sequence:
+	 *   1. Detach ubi0.
+	 *   2. Erase stock ipg + raw factory [0x0a600000 .. flash_size - 1 MiB)
+	 *      FIRST (while loader still says 164M, so an interruption boots cleanly).
+	 *   3. Atomically update loader PEB 5 -> verify -> PEB 2 -> verify.
+	 *   4. Refresh live MTD partitions to 253 MiB and re-attach ubi0.
+	 */
+	if (ubi_devices[0]) {
+		ret = tewa_ubi_norm_err(ubi_detach());
+		if (ret) {
+			printf("Failed to detach UBI before expansion (%d).\n", ret);
+			goto out_free;
+		}
+	}
+
+	erase_end = master->size - HG_NAND_TAIL_BBT_SIZE;
+	printf("Erasing stock ipg + raw factory [0x%llx..0x%llx) (%llu MiB)...\n",
+	       (unsigned long long)HG_NAND_IPG_OFF,
+	       (unsigned long long)erase_end,
+	       (unsigned long long)((erase_end - HG_NAND_IPG_OFF) >> 20));
+
+	for (off = HG_NAND_IPG_OFF; off < erase_end; off += master->erasesize) {
+		struct erase_info ei;
+
+		if (service)
+			service();
+		ret = mtd_block_isbad(master, off);
+		if (ret < 0)
+			goto out_reattach;
+		if (ret > 0) {
+			bad_skipped++;
+			continue;
+		}
+		memset(&ei, 0, sizeof(ei));
+		ei.mtd = master;
+		ei.addr = off;
+		ei.len = master->erasesize;
+		ret = mtd_erase(master, &ei);
+		if (ret) {
+			printf("Erase failed at 0x%llx (%d); loader untouched.\n",
+			       (unsigned long long)off, ret);
+			goto out_reattach;
+		}
+		erased++;
+		tewa_led_busy((size_t)(off - HG_NAND_IPG_OFF),
+			      (size_t)(erase_end - HG_NAND_IPG_OFF));
+	}
+	printf("Erased %u PEBs (skipped %u bad blocks); committing 3-part 253 MiB mtdparts to loader PEB 5 -> PEB 2...\n",
+	       erased, bad_skipped);
+
+	ret = bcm_mtd_write_verify_peb(master, HG_PEB5_OFF, peb5, verify,
+				       service);
+	if (ret) {
+		puts("Failed writing loader PEB 5; PEB 2 untouched.\n");
+		goto out_reattach;
+	}
+	ret = bcm_mtd_write_verify_peb(master, HG_PEB2_OFF, peb2, verify,
+				       service);
+	if (ret) {
+		puts("Failed writing loader PEB 2.\n");
+		goto out_reattach;
+	}
+
+	printf("Loader uEnv expanded to 3-part 253 MiB mtdparts (CRC 0x%08x -> 0x%08x, PEB 5 & PEB 2 verified)!\n",
+	       old_crc, new_crc);
+
+	hg_expanded_cache = -1;
+	ret = del_mtd_partitions(master);
+	if (ret) {
+		printf("Warning: del_mtd_partitions failed (%d); reboot to activate 253 MiB table.\n",
+		       ret);
+		ret = 0;
+		goto out_reattach;
+	}
+	ret = add_mtd_partitions_of(master);
+	if (ret) {
+		printf("Warning: add_mtd_partitions_of failed (%d).\n", ret);
+		goto out_free;
+	}
+
+out_reattach:
+	put_mtd_device(master);
+	master = NULL;
+	if (!ret)
+		ret = tewa_ubi_attach_image();
+	else
+		(void)tewa_ubi_attach_image();
+
+out_free:
+	free(verify);
+	free(new_rec);
+	free(peb2);
+	free(peb5);
+	free(loader);
+out_put:
+	if (master)
+		put_mtd_device(master);
+	return ret;
+}
+
+#ifdef CONFIG_OF_BOARD_SETUP
+static int hg_fdt_ensure_ro_part(void *blob, int parts_node,
+				 const char *node_name, const char *label,
+				 u32 off, u32 sz)
+{
+	int child;
+	fdt32_t reg[2] = { cpu_to_fdt32(off), cpu_to_fdt32(sz) };
+
+	child = fdt_subnode_offset(blob, parts_node, node_name);
+	if (child < 0) {
+		child = fdt_add_subnode(blob, parts_node, node_name);
+		if (child < 0)
+			return child;
+	}
+	(void)fdt_setprop_string(blob, child, "label", label);
+	(void)fdt_setprop(blob, child, "reg", reg, sizeof(reg));
+	(void)fdt_setprop(blob, child, "read-only", NULL, 0);
+	return 0;
+}
+
+int ft_board_setup(void *blob, struct bd_info *bd)
+{
+	struct mtd_info *master;
+	u64 nand_size = 0x10000000ULL;
+	bool expanded;
+	int nand_node, parts_node, child;
+
+	(void)bd;
+	expanded = hg5382a3_is_expanded();
+	master = bcm_whole_nand_mtd();
+	if (!IS_ERR(master)) {
+		if (master->size > HG_NAND_IMAGE_OFF + HG_NAND_TAIL_BBT_SIZE)
+			nand_size = master->size;
+		put_mtd_device(master);
+	}
+
+	if (!expanded)
+		(void)fdt_increase_size(blob, 512);
+
+	nand_node = fdt_node_offset_by_compatible(blob, -1, "brcm,nandcs");
+	parts_node = (nand_node >= 0) ?
+		     fdt_subnode_offset(blob, nand_node, "partitions") : -1;
+	if (parts_node < 0)
+		return 0;
+
+	if (expanded) {
+		u32 img_sz = (u32)(nand_size - HG_NAND_IMAGE_OFF -
+				   HG_NAND_TAIL_BBT_SIZE);
+		fdt32_t reg[2] = {
+			cpu_to_fdt32((u32)HG_NAND_IMAGE_OFF),
+			cpu_to_fdt32(img_sz),
+		};
+
+		fdt_for_each_subnode(child, blob, parts_node) {
+			const char *lbl = fdt_getprop(blob, child, "label", NULL);
+
+			if (lbl && !strcmp(lbl, TEWA_UBI_PART)) {
+				(void)fdt_setprop(blob, child, "reg",
+						  reg, sizeof(reg));
+				break;
+			}
+		}
+		printf("HG5382A3 FDT fixup: expanded %u MiB unified image (loader 3-part mtdparts verified)\n",
+		       img_sz >> 20);
+	} else {
+		fdt32_t reg[2] = {
+			cpu_to_fdt32((u32)HG_NAND_IMAGE_OFF),
+			cpu_to_fdt32((u32)HG_NAND_IMAGE_STOCK_SIZE),
+		};
+
+		fdt_for_each_subnode(child, blob, parts_node) {
+			const char *lbl = fdt_getprop(blob, child, "label", NULL);
+
+			if (lbl && !strcmp(lbl, TEWA_UBI_PART)) {
+				(void)fdt_setprop(blob, child, "reg",
+						  reg, sizeof(reg));
+				break;
+			}
+		}
+		(void)hg_fdt_ensure_ro_part(blob, parts_node,
+					    "partition@a600000", "ipg",
+					    (u32)HG_NAND_IPG_OFF,
+					    (u32)HG_NAND_IPG_SIZE);
+		(void)hg_fdt_ensure_ro_part(blob, parts_node,
+					    "partition@fd00000", "factory",
+					    (u32)HG_NAND_FACTORY_OFF,
+					    (u32)HG_NAND_FACTORY_SIZE);
+		printf("HG5382A3 FDT fixup: stock-safe 164 MiB image + ipg + factory (loader 4-part mtdparts)\n");
+	}
+
+	return 0;
+}
+#endif /* CONFIG_OF_BOARD_SETUP */
+#endif /* CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3 */
 
 int tewa_rebuild_ubi(void (*service)(void))
 {
@@ -1068,7 +1693,7 @@ int tewa_rebuild_ubi(void (*service)(void))
 			       TEWA_VOL_FACTORY, ret);
 			return ret;
 		}
-		puts("Created empty static 'factory' volume (64 KiB); import tewa-1108v-factory.bin next.\n");
+		puts("Created empty static 'factory' volume (64 KiB); import factory.bin next.\n");
 	} else {
 		puts("Preserved existing 'factory' volume.\n");
 	}
@@ -1084,11 +1709,31 @@ int tewa_rebuild_ubi(void (*service)(void))
 			(void)env_save();
 	}
 
+#ifdef CONFIG_BCM685XX_BOARD_FIBERHOME_HG5382A3
+	if (!hg5382a3_is_expanded()) {
+		struct tewa_factory_info fac;
+
+		if (!tewa_factory_read_info(&fac) && fac.valid) {
+			puts("Valid 'factory' UBI volume present: expanding HG5382A3 image from 164 MiB to full 253 MiB...\n");
+			ret = hg5382a3_expand_to_253m(service);
+			if (ret) {
+				printf("Warning: 253 MiB expansion failed (%d); router remains safely in 164 MiB mode.\n",
+				       ret);
+				return ret;
+			}
+			ubi = ubi_devices[0];
+		} else {
+			puts("HG5382A3: 'factory' UBI volume is not populated yet; keeping stock-safe 164 MiB layout so raw 'factory' MTD stays intact.\n");
+			puts("Import 64 KiB factory.bin, then run UBI Rebuild again to expand to full 253 MiB.\n");
+		}
+	}
+#endif
+
 	printf("UBI rebuild complete: removed %d volume(s), available space = %llu bytes (~%llu MiB, %d PEBs).\n",
 	       removed,
-	       (unsigned long long)ubi->avail_pebs * (unsigned long long)ubi->leb_size,
-	       ((unsigned long long)ubi->avail_pebs * (unsigned long long)ubi->leb_size) >> 20,
-	       ubi->avail_pebs);
+	       ubi ? (unsigned long long)ubi->avail_pebs * (unsigned long long)ubi->leb_size : 0ULL,
+	       ubi ? (((unsigned long long)ubi->avail_pebs * (unsigned long long)ubi->leb_size) >> 20) : 0ULL,
+	       ubi ? ubi->avail_pebs : 0);
 
 	return 0;
 }
@@ -1355,7 +2000,7 @@ int tewa_run_recovery(void)
 
 void board_autoboot_fail(void)
 {
-	puts("Autoboot failed -> entering TEWA Web Recovery\n");
+	puts("Autoboot failed -> entering BCM685xx Web Recovery\n");
 	tewa_run_recovery();
 }
 
@@ -1372,7 +2017,7 @@ static int do_tewa_boot(struct cmd_tbl *cmdtp, int flag, int argc,
 		u32 raw = tewa_reset_button_raw();
 
 		tewa_reset_button_clear_latch();
-		printf("Reset button detected (GPIO82=%d, raw=0x%08x, latched=%d) -> entering TEWA Web Recovery\n",
+		printf("Reset button detected (GPIO82=%d, raw=0x%08x, latched=%d) -> entering BCM685xx Web Recovery\n",
 		       (raw & BIT(TEWA_GPIO_BTN_RESET % 32)) ? 1 : 0,
 		       raw, was_latched ? 1 : 0);
 		tewa_led_apply(TEWA_LED_IDLE);
